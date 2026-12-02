@@ -530,6 +530,14 @@ public class JDBCRealmUtil {
             properties.put(JDBCRealmConstants.SELECT_USER_PROPERTIES_WITH_ID_OPTIMIZED,
                     JDBCRealmConstants.SELECT_USER_PROPERTIES_WITH_ID_OPTIMIZED_SQL);
         }
+        if (!properties.containsKey(JDBCRealmConstants.SELECT_USER_PROPERTY_ROWS_FOR_UPDATE_WITH_ID)) {
+            properties.put(JDBCRealmConstants.SELECT_USER_PROPERTY_ROWS_FOR_UPDATE_WITH_ID,
+                    JDBCRealmConstants.SELECT_USER_PROPERTY_ROWS_FOR_UPDATE_WITH_ID_SQL);
+        }
+        if (!properties.containsKey(JDBCRealmConstants.UPDATE_USER_PROPERTY_BY_ROW_ID)) {
+            properties.put(JDBCRealmConstants.UPDATE_USER_PROPERTY_BY_ROW_ID,
+                    JDBCRealmConstants.UPDATE_USER_PROPERTY_BY_ROW_ID_SQL);
+        }
         if (!properties.containsKey(JDBCRealmConstants.DELETE_USER_PROPERTY)) {
             properties.put(JDBCRealmConstants.DELETE_USER_PROPERTY,
                     JDBCRealmConstants.DELETE_USER_PROPERTY_SQL);
