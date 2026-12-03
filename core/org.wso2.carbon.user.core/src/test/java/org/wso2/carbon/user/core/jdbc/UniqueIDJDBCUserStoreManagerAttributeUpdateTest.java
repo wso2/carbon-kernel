@@ -32,7 +32,10 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -66,9 +69,11 @@ public class UniqueIDJDBCUserStoreManagerAttributeUpdateTest {
     private AbstractUserStoreManager userStoreManager;
     private String userID;
     private String otherUserID;
+    private String duplicateRowUserID;
 
     /**
-     * Create the user store and two users with the same claims. The database is then reported as SQL Server.
+     * Create the user store and three users with the same claims, and give the given name of the third user a second
+     * row. The database is then reported as SQL Server.
      *
      * @throws Exception If the database cannot be created.
      */
@@ -82,6 +87,20 @@ public class UniqueIDJDBCUserStoreManagerAttributeUpdateTest {
                 .getUserID();
         otherUserID = userStoreManager.addUserWithID("attributeUpdateOtherUser", PASSWORD, null, givenNameClaims(),
                 null).getUserID();
+        duplicateRowUserID = userStoreManager.addUserWithID("attributeUpdateDuplicateUser", PASSWORD, null,
+                givenNameClaims(), null).getUserID();
+        try (Connection dbConnection = ((UniqueIDJDBCUserStoreManager) userStoreManager).getDBConnection();
+             PreparedStatement prepStmt = dbConnection.prepareStatement(
+                     JDBCRealmConstants.ADD_USER_PROPERTY_WITH_ID_SQL)) {
+            prepStmt.setString(1, duplicateRowUserID);
+            prepStmt.setInt(2, userStoreManager.getTenantId());
+            prepStmt.setString(3, GIVEN_NAME_ATTRIBUTE);
+            prepStmt.setString(4, GIVEN_NAME);
+            prepStmt.setString(5, UserCoreConstants.DEFAULT_PROFILE);
+            prepStmt.setInt(6, userStoreManager.getTenantId());
+            prepStmt.executeUpdate();
+            dbConnection.commit();
+        }
         MSSQLReportingDriver.setReportAsMSSQL(true);
     }
 
@@ -153,6 +172,49 @@ public class UniqueIDJDBCUserStoreManagerAttributeUpdateTest {
                 new String[]{GIVEN_NAME_ATTRIBUTE, "attributeWithoutRow"}, UserCoreConstants.DEFAULT_PROFILE);
         assertEquals(storedProperties.get(GIVEN_NAME_ATTRIBUTE), GIVEN_NAME, "The attribute must be updated.");
         assertNull(storedProperties.get("attributeWithoutRow"), "An update must not add a row.");
+    }
+
+    @Test(description = "Every row of an attribute that has several rows must be updated, and the rows kept.")
+    public void testSetUserClaimValuesUpdatesEveryRowOfAttribute() throws Exception {
+
+        Map<Integer, String> rowsBefore = getGivenNameRows(duplicateRowUserID);
+        assertEquals(rowsBefore.size(), 2, "The given name must have two rows before the update.");
+
+        Map<String, String> claims = new HashMap<>();
+        claims.put(ClaimTestUtil.CLAIM_URI1, UPDATED_GIVEN_NAME);
+        userStoreManager.setUserClaimValuesWithID(duplicateRowUserID, claims, null);
+
+        assertTrue(MSSQLReportingDriver.PREPARED_STATEMENTS.contains(
+                JDBCRealmConstants.UPDATE_USER_PROPERTY_BY_ROW_ID_SQL), "Attributes must be updated by the row ID.");
+        Map<Integer, String> rowsAfter = getGivenNameRows(duplicateRowUserID);
+        assertEquals(new ArrayList<>(rowsAfter.keySet()), new ArrayList<>(rowsBefore.keySet()),
+                "The rows of the attribute and their order must not change.");
+        for (Map.Entry<Integer, String> row : rowsAfter.entrySet()) {
+            assertEquals(row.getValue(), UPDATED_GIVEN_NAME, "Row " + row.getKey() + " must be updated.");
+        }
+        assertEquals(getGivenNameRows(otherUserID).values().iterator().next(), GIVEN_NAME,
+                "The attribute of another user must not change.");
+    }
+
+    /**
+     * Read the given name rows of a user directly from the database, ordered by the row ID.
+     */
+    private Map<Integer, String> getGivenNameRows(String userID) throws SQLException, UserStoreException {
+
+        Map<Integer, String> rows = new LinkedHashMap<>();
+        try (Connection dbConnection = ((UniqueIDJDBCUserStoreManager) userStoreManager).getDBConnection();
+             PreparedStatement prepStmt = dbConnection.prepareStatement("SELECT UM_ID, UM_ATTR_VALUE FROM "
+                     + "UM_USER_ATTRIBUTE WHERE UM_USER_ID=(SELECT UM_ID FROM UM_USER WHERE UM_USER_ID=?) AND "
+                     + "UM_ATTR_NAME=? ORDER BY UM_ID")) {
+            prepStmt.setString(1, userID);
+            prepStmt.setString(2, GIVEN_NAME_ATTRIBUTE);
+            try (ResultSet resultSet = prepStmt.executeQuery()) {
+                while (resultSet.next()) {
+                    rows.put(resultSet.getInt(1), resultSet.getString(2));
+                }
+            }
+        }
+        return rows;
     }
 
     private void assertGivenNames(String userID, String givenName, String givenName2) throws UserStoreException {
