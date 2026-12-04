@@ -151,6 +151,12 @@ public class JDBCUserStoreConstants {
                         + "when this is turned off. The stored value must fit the password column "
                         + "(255 characters by default).",
                 new Property[] { USER.getProperty(), BOOLEAN.getProperty(), FALSE.getProperty() });
+        setAdvancedProperty(JDBCRealmConstants.ENABLE_PASSWORD_HASH_UPGRADE,
+                "Enable Password Hash Upgrade", "false",
+                "Rewrite a successfully verified password hash that was not produced by the configured "
+                        + "Password Hashing Algorithm, so that it moves to that algorithm. Takes effect "
+                        + "only while Enable Self-Describing Password Hash is turned on.",
+                new Property[] { USER.getProperty(), BOOLEAN.getProperty(), FALSE.getProperty() });
         setAdvancedProperty(MULTI_ATTRIBUTE_SEPARATOR, "Multiple Attribute Separator", ",",
                 MULTI_ATTRIBUTE_SEPARATOR_DESCRIPTION,
                 new Property[] { USER.getProperty(), STRING.getProperty(), FALSE.getProperty() });
@@ -688,6 +694,13 @@ public class JDBCUserStoreConstants {
         setAdvancedProperty(JDBCCaseInsensitiveConstants.UPDATE_USER_PASSWORD_CASE_INSENSITIVE,
                 "Update User Password SQL With Case Insensitive Username",
                 JDBCCaseInsensitiveConstants.UPDATE_USER_PASSWORD_SQL_CASE_INSENSITIVE, "",
+                new Property[] { USER.getProperty(), SQL.getProperty(), FALSE.getProperty() });
+        setAdvancedProperty(JDBCRealmConstants.UPDATE_USER_PASSWORD_HASH, "Update User Password Hash SQL",
+                JDBCRealmConstants.UPDATE_USER_PASSWORD_HASH_SQL, "",
+                new Property[] { USER.getProperty(), SQL.getProperty(), FALSE.getProperty() });
+        setAdvancedProperty(JDBCCaseInsensitiveConstants.UPDATE_USER_PASSWORD_HASH_CASE_INSENSITIVE,
+                "Update User Password Hash SQL With Case Insensitive Username",
+                JDBCCaseInsensitiveConstants.UPDATE_USER_PASSWORD_HASH_SQL_CASE_INSENSITIVE, "",
                 new Property[] { USER.getProperty(), SQL.getProperty(), FALSE.getProperty() });
         setAdvancedProperty(JDBCRealmConstants.UPDATE_ROLE_NAME, "Update Group Name SQL",
                 JDBCRealmConstants.UPDATE_ROLE_NAME_SQL, "",

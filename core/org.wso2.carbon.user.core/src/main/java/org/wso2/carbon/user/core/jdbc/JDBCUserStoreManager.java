@@ -46,6 +46,7 @@ import org.wso2.carbon.user.core.dto.RoleDTO;
 import org.wso2.carbon.user.core.exceptions.HashProviderException;
 import org.wso2.carbon.user.core.exceptions.PasswordHashingException;
 import org.wso2.carbon.user.core.hash.HashProviderFactory;
+import org.wso2.carbon.user.core.hash.PasswordHashMigrationProcessor;
 import org.wso2.carbon.user.core.hash.PasswordHashProcessor;
 import org.wso2.carbon.user.core.hash.SelfDescribingHash;
 import org.wso2.carbon.user.core.hash.SelfDescribingPasswordHashProcessor;
@@ -64,6 +65,8 @@ import org.wso2.carbon.user.core.util.DatabaseUtil;
 import org.wso2.carbon.user.core.util.DatasourceDataHolder;
 import org.wso2.carbon.user.core.util.JDBCRealmUtil;
 import org.wso2.carbon.user.core.util.UserCoreUtil;
+import org.wso2.carbon.utils.AuditLog;
+import org.wso2.carbon.utils.CarbonUtils;
 import org.wso2.carbon.utils.Secret;
 import org.wso2.carbon.utils.UnsupportedSecretTypeException;
 import org.wso2.carbon.utils.dbcreator.DatabaseCreator;
@@ -92,6 +95,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -138,6 +142,10 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
     private PasswordHashProcessor passwordHashProcessor;
     private SelfDescribingPasswordHashProcessor selfDescribingPasswordHashProcessor;
     private boolean preparePasswordOverridden;
+    private PasswordHashMigrationProcessor passwordHashMigrationProcessor;
+    private final AtomicInteger passwordHashUpgradeFailures = new AtomicInteger();
+    private static final int MAX_PASSWORD_HASH_UPGRADE_FAILURES = 5;
+    private static Log audit = CarbonConstants.AUDIT_LOG;
 
     private static final String H2 = "h2";
     private static final String DB2 = "db2";
@@ -278,6 +286,12 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
                 realmConfig.getUserStoreProperty(JDBCRealmConstants.ENABLE_SELF_DESCRIBING_PASSWORD_HASH))) {
             this.selfDescribingPasswordHashProcessor = createSelfDescribingPasswordHashProcessor();
             this.preparePasswordOverridden = isPreparePasswordOverridden();
+            // Migrated only on a writable store that hashes passwords the default way.
+            if (Boolean.parseBoolean(realmConfig.getUserStoreProperty(JDBCRealmConstants.ENABLE_PASSWORD_HASH_UPGRADE))
+                    && !isReadOnly() && !preparePasswordOverridden) {
+                this.passwordHashMigrationProcessor =
+                        new PasswordHashMigrationProcessor(selfDescribingPasswordHashProcessor);
+            }
         }
 
 		/* Initialize user roles cache as implemented in AbstractUserStoreManager */
@@ -1858,6 +1872,9 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
 
             rs = prepStmt.executeQuery();
 
+            // Kept for the hash upgrade, which commits and so runs once the results are read.
+            String verifiedPassword = null;
+            String verifiedSaltValue = null;
             if (rs.next() == true) {
                 String storedPassword = rs.getString(3);
                 String saltValue = null;
@@ -1878,8 +1895,13 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
                 } else {
                     if (this.validatePassword(credential, storedPassword, saltValue)) {
                         isAuthed = true;
+                        verifiedPassword = storedPassword;
+                        verifiedSaltValue = saltValue;
                     }
                 }
+            }
+            if (isAuthed) {
+                upgradePasswordHash(dbConnection, null, userName, credential, verifiedPassword, verifiedSaltValue);
             }
         } catch (SQLException e) {
             String msg = "Error occurred while retrieving user authentication info for user : " + userName;
@@ -3451,6 +3473,110 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
             return new SelfDescribingPasswordHashProcessor(realmConfig.getUserStoreProperties());
         } catch (PasswordHashingException e) {
             throw new UserStoreException("Failed to initialize the self-describing password hash.", e);
+        }
+    }
+
+    /**
+     * Rewrites the stored hash of a verified password with the configured algorithm when it is outdated, and
+     * commits it. Call this only after the results of the sign-in query are read, since a commit can close them.
+     * A failure is logged and never fails the sign-in.
+     *
+     * @param dbConnection   The connection the password was read with.
+     * @param userID         The user ID, or null when the user store has none.
+     * @param userName       The user name.
+     * @param credential     The password that was verified.
+     * @param storedPassword The stored hash it was verified against.
+     * @param saltValue      The stored salt.
+     */
+    protected void upgradePasswordHash(Connection dbConnection, String userID, String userName, Object credential,
+                                       String storedPassword, String saltValue) {
+
+        if (passwordHashMigrationProcessor == null
+                || passwordHashUpgradeFailures.get() >= MAX_PASSWORD_HASH_UPGRADE_FAILURES) {
+            return;
+        }
+        String upgradedPassword;
+        try {
+            upgradedPassword = passwordHashMigrationProcessor.upgradePassword(credential, storedPassword, saltValue);
+            if (upgradedPassword == null) {
+                return;
+            }
+            String sqlStmt = isCaseSensitiveUsername()
+                    ? realmConfig.getUserStoreProperty(JDBCRealmConstants.UPDATE_USER_PASSWORD_HASH)
+                    : realmConfig.getUserStoreProperty(
+                            JDBCCaseInsensitiveConstants.UPDATE_USER_PASSWORD_HASH_CASE_INSENSITIVE);
+            int updatedRows;
+            try (PreparedStatement prepStmt = dbConnection.prepareStatement(sqlStmt)) {
+                prepStmt.setString(1, upgradedPassword);
+                prepStmt.setString(2, userName);
+                prepStmt.setInt(3, tenantId);
+                prepStmt.setString(4, storedPassword);
+                prepStmt.setString(5, saltValue);
+                updatedRows = prepStmt.executeUpdate();
+            }
+            dbConnection.commit();
+            passwordHashUpgradeFailures.set(0);
+            // No row changes when the password was changed after it was read.
+            if (updatedRows == 0) {
+                return;
+            }
+        } catch (PasswordHashingException | SQLException | RuntimeException e) {
+            DatabaseUtil.rollBack(dbConnection);
+            onPasswordHashUpgradeFailure(userName, e);
+            return;
+        }
+        // Audited in its own try, so an audit failure is never taken for an upgrade failure.
+        try {
+            auditPasswordHashUpgrade(userID, userName, storedPassword, upgradedPassword);
+        } catch (UserStoreException | RuntimeException e) {
+            if (log.isDebugEnabled()) {
+                log.debug("Could not audit the password hash upgrade of user: " + userName, e);
+            }
+        }
+    }
+
+    private void auditPasswordHashUpgrade(String userID, String userName, String storedPassword,
+                                          String upgradedPassword) throws UserStoreException {
+
+        SelfDescribingHash storedHash = SelfDescribingHash.parse(storedPassword);
+        String fromAlgorithm = storedHash.isSelfDescribing() ? storedHash.getAlgorithm()
+                : StringUtils.defaultIfBlank(realmConfig.getUserStoreProperty(
+                        JDBCRealmConstants.LEGACY_DIGEST_FUNCTION),
+                        realmConfig.getUserStoreProperty(JDBCRealmConstants.DIGEST_FUNCTION));
+        String toAlgorithm = SelfDescribingHash.parse(upgradedPassword).getAlgorithm();
+
+        if (!CarbonUtils.isEnableV2AuditLogs()) {
+            audit.info(String.format(CarbonConstants.AUDIT_MESSAGE, userName, "Migrate Password Hash", userName,
+                    "FromAlgorithm : " + fromAlgorithm + ", ToAlgorithm : " + toAlgorithm, "Success"));
+            return;
+        }
+        // A V2 audit log identifies the user by ID, which a store without IDs resolves from the user name.
+        String userId = userID != null ? userID : getUserIDFromUserName(userName);
+        AuditLog auditLog = new AuditLog.AuditLogBuilder(userId, "User", userId, "User", "Migrate-Password-Hash")
+                .data("FromAlgorithm", fromAlgorithm)
+                .data("ToAlgorithm", toAlgorithm)
+                .data("UserStoreDomain", getMyDomainName())
+                .build();
+        Map<String, Object> auditLogData = new HashMap<>();
+        auditLogData.put(CarbonConstants.LogEventConstants.AUDIT_LOG, auditLog);
+        auditLogData.put(CarbonConstants.LogEventConstants.TENANT_ID, tenantId);
+        CarbonUtils.publishAuditLogs(auditLogData);
+    }
+
+    /*
+     * The warning names no user, and is logged once when the upgrade stops for this user store, so a
+     * store that cannot be written to does not repeat the work and the warning on every sign-in.
+     */
+    private void onPasswordHashUpgradeFailure(String userName, Exception e) {
+
+        int failures = passwordHashUpgradeFailures.incrementAndGet();
+        if (failures == MAX_PASSWORD_HASH_UPGRADE_FAILURES) {
+            log.warn("Password hash upgrade is stopped for user store " + getMyDomainName() + " after " + failures
+                    + " failures in a row, until the server is restarted. Check that the user store can be "
+                    + "written to and that " + JDBCRealmConstants.UPDATE_USER_PASSWORD_HASH + " suits its schema.");
+        }
+        if (log.isDebugEnabled()) {
+            log.debug("Could not upgrade the password hash of user: " + userName, e);
         }
     }
 
