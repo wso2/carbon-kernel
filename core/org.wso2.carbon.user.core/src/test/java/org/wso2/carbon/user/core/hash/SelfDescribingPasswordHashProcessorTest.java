@@ -31,6 +31,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.LEGACY_PASSWORD_HASH_DIGEST_FUNCTION;
 import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.PASSWORD_HASH_ALGORITHM_PROPERTIES;
 import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.PASSWORD_HASH_DIGEST_FUNCTION;
 
@@ -73,6 +74,14 @@ public class SelfDescribingPasswordHashProcessorTest {
             throws Exception {
 
         return new SelfDescribingPasswordHashProcessor(config(digestFunction, algorithmProperties));
+    }
+
+    private static SelfDescribingPasswordHashProcessor processor(String digestFunction, String algorithmProperties,
+                                                                 String legacyDigestFunction) throws Exception {
+
+        Map<String, String> config = config(digestFunction, algorithmProperties);
+        config.put(LEGACY_PASSWORD_HASH_DIGEST_FUNCTION, legacyDigestFunction);
+        return new SelfDescribingPasswordHashProcessor(config);
     }
 
     private static Map<String, String> config(String digestFunction, String algorithmProperties) {
@@ -138,6 +147,20 @@ public class SelfDescribingPasswordHashProcessorTest {
     }
 
     @Test
+    public void testLegacyHashVerifiesWithTheLegacyAlgorithm() throws Exception {
+
+        // Two rounds, so the configured algorithm cannot verify a SHA-256 value by itself.
+        SelfDescribingPasswordHashProcessor processor = processor(PREFIXED_ALGORITHM, "{\"sdtestalg.rounds\":\"2\"}",
+                "SHA-256");
+        String storedHash = legacyHash("SHA-256");
+        Assert.assertNotEquals(SelfDescribingHash.parse(processor.hashPassword(PASSWORD, SALT)).getValue(),
+                storedHash);
+
+        Assert.assertTrue(processor.validatePassword(PASSWORD, storedHash, SALT));
+        Assert.assertFalse(processor.validatePassword(WRONG_PASSWORD, storedHash, SALT));
+    }
+
+    @Test
     public void testLegacyHashVerifiesWithTheConfiguredAlgorithmWhenNoLegacyIsSet() throws Exception {
 
         Assert.assertTrue(processor("SHA-256", null).validatePassword(PASSWORD, legacyHash("SHA-256"), SALT));
@@ -177,7 +200,8 @@ public class SelfDescribingPasswordHashProcessorTest {
 
         String storedHash = new SelfDescribingHash("PLAIN_TEXT", null, PASSWORD).format();
 
-        Assert.assertFalse(processor(PREFIXED_ALGORITHM, null).validatePassword(PASSWORD, storedHash, SALT));
+        Assert.assertFalse(processor(PREFIXED_ALGORITHM, null, "PLAIN_TEXT")
+                .validatePassword(PASSWORD, storedHash, SALT));
     }
 
     @Test
@@ -187,6 +211,27 @@ public class SelfDescribingPasswordHashProcessorTest {
 
         Assert.assertFalse(processor.validatePassword(PASSWORD, "{\"algorithm\":\"" + PREFIXED_ALGORITHM, SALT));
         Assert.assertFalse(processor.validatePassword(PASSWORD, null, SALT));
+    }
+
+    @Test
+    public void testPlainTextStoreComparesLegacyValuesLiterally() throws Exception {
+
+        SelfDescribingPasswordHashProcessor processor = processor(PREFIXED_ALGORITHM, null, "PLAIN_TEXT");
+
+        Assert.assertTrue(processor.validatePassword("hello", "hello", SALT));
+        // Not valid JSON, but still a plain-text password.
+        Assert.assertTrue(processor.validatePassword("{hello", "{hello", SALT));
+        Assert.assertFalse(processor.validatePassword("wrong", "hello", SALT));
+    }
+
+    @Test
+    public void testStoredHashIsNotAcceptedAsItsOwnPassword() throws Exception {
+
+        // Anyone who can read the stored value must not sign in with it, even in a plain-text store.
+        SelfDescribingPasswordHashProcessor processor = processor(PREFIXED_ALGORITHM, null, "PLAIN_TEXT");
+        String storedHash = processor.hashPassword(PASSWORD, SALT);
+
+        Assert.assertFalse(processor.validatePassword(storedHash, storedHash, SALT));
     }
 
     @Test(expectedExceptions = PasswordHashingClientException.class)

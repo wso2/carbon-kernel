@@ -19,6 +19,7 @@
 package org.wso2.carbon.user.core.jdbc;
 
 import org.apache.tomcat.dbcp.dbcp2.BasicDataSource;
+import org.mockito.Mockito;
 import org.testng.Assert;
 import org.testng.annotations.AfterClass;
 import org.testng.annotations.BeforeClass;
@@ -31,7 +32,11 @@ import org.wso2.carbon.user.core.UserRealm;
 import org.wso2.carbon.user.core.UserStoreManager;
 import org.wso2.carbon.user.core.common.DefaultRealm;
 import org.wso2.carbon.user.core.config.TestRealmConfigBuilder;
+import org.wso2.carbon.user.core.exceptions.HashProviderException;
+import org.wso2.carbon.user.core.hash.HashProvider;
+import org.wso2.carbon.user.core.hash.HashProviderFactory;
 import org.wso2.carbon.user.core.hash.SelfDescribingHash;
+import org.wso2.carbon.user.core.internal.UserStoreMgtDataHolder;
 import org.wso2.carbon.user.core.util.DatabaseUtil;
 import org.wso2.carbon.utils.ServerConstants;
 import org.wso2.carbon.utils.dbcreator.DatabaseCreator;
@@ -42,6 +47,7 @@ import java.io.InputStream;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.util.Collections;
 
 /**
  * Tests that a JDBC user store writes and verifies self-describing password hashes.
@@ -85,6 +91,7 @@ public class JDBCUserStoreManagerSelfDescribingHashTest extends BaseTestCase {
         }
         if (selfDescribing) {
             realmConfig.getUserStoreProperties().put(JDBCRealmConstants.DIGEST_FUNCTION, "SHA-512");
+            realmConfig.getUserStoreProperties().put(JDBCRealmConstants.LEGACY_DIGEST_FUNCTION, "SHA-256");
             realmConfig.getUserStoreProperties().put(JDBCRealmConstants.ENABLE_SELF_DESCRIBING_PASSWORD_HASH, "true");
         }
         UserRealm realm = new DefaultRealm();
@@ -132,6 +139,18 @@ public class JDBCUserStoreManagerSelfDescribingHashTest extends BaseTestCase {
     }
 
     @Test
+    public void testUserAddedBeforeTheFormatStillAuthenticates() throws Exception {
+
+        userStoreManager(false).addUser("olduser", PASSWORD, null, null, null, false);
+        Assert.assertTrue(SelfDescribingHash.parse(storedPassword("olduser")).isLegacy());
+
+        // Turned on with the old algorithm as the legacy one, so the plain SHA-256 value still verifies.
+        UserStoreManager userStoreManager = userStoreManager(true);
+        Assert.assertTrue(userStoreManager.authenticate("olduser", PASSWORD));
+        Assert.assertFalse(userStoreManager.authenticate("olduser", "WrongPassword123"));
+    }
+
+    @Test
     public void testSelfDescribingUserAuthenticatesAfterTheFormatIsTurnedOff() throws Exception {
 
         userStoreManager(true).addUser("formatoffuser", PASSWORD, null, null, null, false);
@@ -164,6 +183,70 @@ public class JDBCUserStoreManagerSelfDescribingHashTest extends BaseTestCase {
             String storedPassword = "{\"algorithm\":\"SHA-256\",\"hash\":\"abc\"}";
             Assert.assertTrue(userStoreManager.validatePassword(storedPassword, storedPassword, null));
             Assert.assertFalse(userStoreManager.validatePassword("abc", storedPassword, null));
+        }
+    }
+
+    @Test
+    public void testOverriddenPreparePasswordStillVerifies() throws Exception {
+
+        RealmConfiguration realmConfig;
+        try (InputStream inStream = getClass().getClassLoader().getResource("user-mgt-test.xml").openStream()) {
+            realmConfig = TestRealmConfigBuilder.buildRealmConfigWithJDBCConnectionUrl(inStream, DB_URL);
+        }
+        realmConfig.getUserStoreProperties().put(JDBCRealmConstants.ENABLE_SELF_DESCRIBING_PASSWORD_HASH, "true");
+
+        // A subclass with its own scheme, which the self-describing processor cannot verify.
+        JDBCUserStoreManager userStoreManager = new JDBCUserStoreManager(realmConfig,
+                MultitenantConstants.SUPER_TENANT_ID) {
+            @Override
+            protected String preparePassword(Object password, String saltValue) {
+
+                return "{SSHA}" + password + saltValue;
+            }
+        };
+
+        String storedPassword = "{SSHA}" + PASSWORD + "salt";
+        Assert.assertTrue(userStoreManager.validatePassword(PASSWORD, storedPassword, "salt"));
+        Assert.assertFalse(userStoreManager.validatePassword("WrongPassword123", storedPassword, "salt"));
+    }
+
+    @Test
+    public void testOverriddenPreparePasswordVerifiesWhenLegacyProviderFails() throws Exception {
+
+        // A legacy provider that cannot read the subclass's values and throws instead of returning false.
+        HashProvider hashProvider = Mockito.mock(HashProvider.class);
+        Mockito.when(hashProvider.supportsValidateHash()).thenReturn(true);
+        Mockito.when(hashProvider.validateHash(Mockito.any(), Mockito.any(), Mockito.any()))
+                .thenThrow(new HashProviderException("Unreadable hash."));
+        HashProviderFactory factory = Mockito.mock(HashProviderFactory.class);
+        Mockito.when(factory.getAlgorithm()).thenReturn("SDTHROWALG");
+        Mockito.when(factory.getHashProviderConfigProperties()).thenReturn(Collections.emptySet());
+        Mockito.when(factory.getHashProvider()).thenReturn(hashProvider);
+        UserStoreMgtDataHolder.getInstance().setHashProviderFactory(factory);
+
+        try {
+            RealmConfiguration realmConfig;
+            try (InputStream inStream = getClass().getClassLoader().getResource("user-mgt-test.xml")
+                    .openStream()) {
+                realmConfig = TestRealmConfigBuilder.buildRealmConfigWithJDBCConnectionUrl(inStream, DB_URL);
+            }
+            realmConfig.getUserStoreProperties().put(JDBCRealmConstants.LEGACY_DIGEST_FUNCTION, "SDTHROWALG");
+            realmConfig.getUserStoreProperties().put(JDBCRealmConstants.ENABLE_SELF_DESCRIBING_PASSWORD_HASH, "true");
+
+            JDBCUserStoreManager userStoreManager = new JDBCUserStoreManager(realmConfig,
+                    MultitenantConstants.SUPER_TENANT_ID) {
+                @Override
+                protected String preparePassword(Object password, String saltValue) {
+
+                    return "CUSTOM$" + password + saltValue;
+                }
+            };
+
+            String storedPassword = "CUSTOM$" + PASSWORD + "salt";
+            Assert.assertTrue(userStoreManager.validatePassword(PASSWORD, storedPassword, "salt"));
+            Assert.assertFalse(userStoreManager.validatePassword("WrongPassword123", storedPassword, "salt"));
+        } finally {
+            UserStoreMgtDataHolder.getInstance().unbindHashProviderFactory(factory);
         }
     }
 }

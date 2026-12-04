@@ -19,6 +19,7 @@
 package org.wso2.carbon.user.core.hash;
 
 import com.google.gson.JsonObject;
+import org.apache.commons.lang.StringUtils;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.wso2.carbon.user.core.exceptions.PasswordHashingClientException;
@@ -34,6 +35,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.LEGACY_PASSWORD_HASH_ALGORITHM_PROPERTIES;
+import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.LEGACY_PASSWORD_HASH_DIGEST_FUNCTION;
 import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.PASSWORD_HASH_ALGORITHM_PROPERTIES;
 import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.PASSWORD_HASH_DIGEST_FUNCTION;
 import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.PASSWORD_HASH_METHOD_PLAIN_TEXT;
@@ -42,7 +45,7 @@ import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.PASSWORD_H
  * Hashes passwords in the self-describing format and verifies stored values in any format.
  * <p>
  * A new hash records the algorithm and parameters that produced it. A self-describing value is
- * verified with the algorithm and parameters it records, and any other value with the configured
+ * verified with the algorithm and parameters it records, and a legacy value with the legacy
  * algorithm. The hashing itself is done by {@link PasswordHashProcessor} instances.
  * </p>
  */
@@ -54,9 +57,11 @@ public class SelfDescribingPasswordHashProcessor {
     public static final int MAX_STORED_HASH_LENGTH = 255;
 
     private final PasswordHashProcessor passwordHashProcessor;
+    private final PasswordHashProcessor legacyPasswordHashProcessor;
+    private final boolean legacyPlainText;
 
     /**
-     * Creates the processor for the configured algorithm.
+     * Creates the processor for the configured algorithm, and for the legacy algorithm when one is set.
      *
      * @param hashConfigProperties The user store properties.
      * @throws PasswordHashingException If the configuration is not supported or a provider fails to initialize.
@@ -71,6 +76,22 @@ public class SelfDescribingPasswordHashProcessor {
                     + "algorithm, but the configured algorithm is: " + digestFunction);
         }
         this.passwordHashProcessor = new PasswordHashProcessor(hashConfigProperties);
+
+        String legacyDigestFunction = hashConfigProperties.get(LEGACY_PASSWORD_HASH_DIGEST_FUNCTION);
+        if (StringUtils.isBlank(legacyDigestFunction)) {
+            this.legacyPasswordHashProcessor = passwordHashProcessor;
+            this.legacyPlainText = false;
+        } else {
+            Map<String, String> legacyConfig = new HashMap<>(hashConfigProperties);
+            legacyConfig.put(PASSWORD_HASH_DIGEST_FUNCTION, legacyDigestFunction);
+            legacyConfig.remove(PASSWORD_HASH_ALGORITHM_PROPERTIES);
+            String legacyProperties = hashConfigProperties.get(LEGACY_PASSWORD_HASH_ALGORITHM_PROPERTIES);
+            if (StringUtils.isNotBlank(legacyProperties)) {
+                legacyConfig.put(PASSWORD_HASH_ALGORITHM_PROPERTIES, legacyProperties);
+            }
+            this.legacyPasswordHashProcessor = new PasswordHashProcessor(legacyConfig);
+            this.legacyPlainText = PASSWORD_HASH_METHOD_PLAIN_TEXT.equals(legacyDigestFunction);
+        }
     }
 
     /**
@@ -112,8 +133,9 @@ public class SelfDescribingPasswordHashProcessor {
             PasswordHashProcessor processor = getProcessorForStoredHash(storedHash);
             return processor != null && processor.validatePassword(password, storedHash.getValue(), saltValue);
         }
-        if (storedHash.isLegacy()) {
-            return passwordHashProcessor.validatePassword(password, storedValue, saltValue);
+        // A plain-text store compares its values literally, even one such as "{hello" that is not valid JSON.
+        if (storedHash.isLegacy() || (legacyPlainText && storedValue != null)) {
+            return legacyPasswordHashProcessor.validatePassword(password, storedValue, saltValue);
         }
         return false;
     }

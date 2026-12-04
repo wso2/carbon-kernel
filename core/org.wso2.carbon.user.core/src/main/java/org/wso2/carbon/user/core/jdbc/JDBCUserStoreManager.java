@@ -137,6 +137,7 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
     protected int queryTimeout = -1;
     private PasswordHashProcessor passwordHashProcessor;
     private SelfDescribingPasswordHashProcessor selfDescribingPasswordHashProcessor;
+    private boolean preparePasswordOverridden;
 
     private static final String H2 = "h2";
     private static final String DB2 = "db2";
@@ -276,6 +277,7 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
         if (Boolean.parseBoolean(
                 realmConfig.getUserStoreProperty(JDBCRealmConstants.ENABLE_SELF_DESCRIBING_PASSWORD_HASH))) {
             this.selfDescribingPasswordHashProcessor = createSelfDescribingPasswordHashProcessor();
+            this.preparePasswordOverridden = isPreparePasswordOverridden();
         }
 
 		/* Initialize user roles cache as implemented in AbstractUserStoreManager */
@@ -3376,11 +3378,22 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
         }
 
         if (selfDescribingPasswordHashProcessor != null) {
+            // A subclass's own scheme (e.g. {SSHA}) can only be verified by its own preparePassword.
+            boolean ownSchemeFallback = preparePasswordOverridden && storedPassword != null
+                    && !SelfDescribingHash.parse(storedPassword).isSelfDescribing();
+            boolean valid;
             try {
-                return selfDescribingPasswordHashProcessor.validatePassword(password, storedPassword, saltValue);
+                valid = selfDescribingPasswordHashProcessor.validatePassword(password, storedPassword, saltValue);
             } catch (PasswordHashingException e) {
-                throw new UserStoreException(e);
+                if (!ownSchemeFallback) {
+                    throw new UserStoreException(e);
+                }
+                valid = false;
             }
+            if (!valid && ownSchemeFallback) {
+                return storedPassword.equals(preparePassword(password, saltValue));
+            }
+            return valid;
         }
 
         /* A value stored while the format was on stays verifiable after it is turned off. A plain-text
@@ -3439,6 +3452,24 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
         } catch (PasswordHashingException e) {
             throw new UserStoreException("Failed to initialize the self-describing password hash.", e);
         }
+    }
+
+    /**
+     * Indicates whether a subclass hashes passwords its own way by overriding preparePassword.
+     *
+     * @return True if a subclass declares preparePassword(Object, String).
+     */
+    private boolean isPreparePasswordOverridden() {
+
+        for (Class<?> type = getClass(); type != JDBCUserStoreManager.class; type = type.getSuperclass()) {
+            try {
+                type.getDeclaredMethod("preparePassword", Object.class, String.class);
+                return true;
+            } catch (NoSuchMethodException e) {
+                // Not declared at this level; check the parent.
+            }
+        }
+        return false;
     }
 
     /**

@@ -551,6 +551,8 @@ public final class JDBCRealmConstants {
     public static final String DELETE_DOMAIN_SQL = "DELETE FROM UM_DOMAIN WHERE UM_DOMAIN_NAME=? AND UM_TENANT_ID=?";
     public static final String DIGEST_FUNCTION = "PasswordDigest";
     public static final String HASHING_ALGORITHM_PROPERTIES = "Hash.Algorithm.Properties";
+    public static final String LEGACY_DIGEST_FUNCTION = "LegacyPasswordDigest";
+    public static final String LEGACY_HASHING_ALGORITHM_PROPERTIES = "LegacyHashAlgorithmProperties";
     public static final String ENABLE_SELF_DESCRIBING_PASSWORD_HASH = "EnableSelfDescribingPasswordHash";
     public static final String STORE_SALTED_PASSWORDS = "StoreSaltedPassword";
     public static final String COUNT_INTERNAL_ROLES_SQL = "SELECT COUNT(UM_ID) AS RESULT FROM UM_HYBRID_ROLE WHERE " +
