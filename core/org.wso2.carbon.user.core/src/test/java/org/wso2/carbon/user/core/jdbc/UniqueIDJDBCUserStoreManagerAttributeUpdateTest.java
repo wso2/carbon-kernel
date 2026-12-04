@@ -70,6 +70,7 @@ public class UniqueIDJDBCUserStoreManagerAttributeUpdateTest {
     private String userID;
     private String otherUserID;
     private String duplicateRowUserID;
+    private String customisedSQLUserID;
 
     /**
      * Create the user store and three users with the same claims, and give the given name of the third user a second
@@ -88,6 +89,8 @@ public class UniqueIDJDBCUserStoreManagerAttributeUpdateTest {
         otherUserID = userStoreManager.addUserWithID("attributeUpdateOtherUser", PASSWORD, null, givenNameClaims(),
                 null).getUserID();
         duplicateRowUserID = userStoreManager.addUserWithID("attributeUpdateDuplicateUser", PASSWORD, null,
+                givenNameClaims(), null).getUserID();
+        customisedSQLUserID = userStoreManager.addUserWithID("attributeUpdateCustomSQLUser", PASSWORD, null,
                 givenNameClaims(), null).getUserID();
         try (Connection dbConnection = ((UniqueIDJDBCUserStoreManager) userStoreManager).getDBConnection();
              PreparedStatement prepStmt = dbConnection.prepareStatement(
@@ -194,6 +197,32 @@ public class UniqueIDJDBCUserStoreManagerAttributeUpdateTest {
         }
         assertEquals(getGivenNameRows(otherUserID).values().iterator().next(), GIVEN_NAME,
                 "The attribute of another user must not change.");
+    }
+
+    @Test(description = "A customised update statement must still be used, after the rows are locked.")
+    public void testSetUserClaimValuesWithCustomisedUpdateStatement() throws Exception {
+
+        String customisedSQL = JDBCRealmConstants.UPDATE_USER_PROPERTY_WITH_ID_OPTIMIZED_SQL.replace(" SET ", "  SET ");
+        Map<String, String> userStoreProperties = userStoreManager.getRealmConfiguration().getUserStoreProperties();
+        String previousSQL = userStoreProperties.put(JDBCRealmConstants.UPDATE_USER_PROPERTY_WITH_ID_OPTIMIZED,
+                customisedSQL);
+        try {
+            Map<String, String> claims = new HashMap<>();
+            claims.put(ClaimTestUtil.CLAIM_URI1, UPDATED_GIVEN_NAME);
+            userStoreManager.setUserClaimValuesWithID(customisedSQLUserID, claims, null);
+        } finally {
+            userStoreProperties.put(JDBCRealmConstants.UPDATE_USER_PROPERTY_WITH_ID_OPTIMIZED, previousSQL);
+        }
+
+        assertTrue(MSSQLReportingDriver.PREPARED_STATEMENTS.contains(
+                        JDBCRealmConstants.SELECT_USER_PROPERTY_ROWS_FOR_UPDATE_WITH_ID_SQL),
+                "The rows must still be locked.");
+        assertTrue(MSSQLReportingDriver.PREPARED_STATEMENTS.contains(customisedSQL),
+                "The customised update statement must be used.");
+        assertFalse(MSSQLReportingDriver.PREPARED_STATEMENTS.contains(
+                JDBCRealmConstants.UPDATE_USER_PROPERTY_BY_ROW_ID_SQL), "Attributes must not be updated by row ID.");
+        assertEquals(getGivenNameRows(customisedSQLUserID).values().iterator().next(), UPDATED_GIVEN_NAME,
+                "The attribute must be updated.");
     }
 
     /**

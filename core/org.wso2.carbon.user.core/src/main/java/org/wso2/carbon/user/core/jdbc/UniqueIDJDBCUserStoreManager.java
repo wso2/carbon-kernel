@@ -3312,13 +3312,15 @@ public class UniqueIDJDBCUserStoreManager extends JDBCUserStoreManager {
              hint is SQL Server syntax, and only SQL Server has been observed to deadlock here.
              The locked rows are then updated by their primary key. Finding them again by attribute name, profile and
              user makes the cost of the update depend on the index the optimiser picks, and a plan that seeks by
-             attribute name reads the rows of every user in the tenant.
+             attribute name reads the rows of every user in the tenant. A customised update statement is still used.
             */
             if (MSSQL.equalsIgnoreCase(type)) {
                 Map<String, List<Integer>> rowIDsOfProperties = selectRowsForUpdate(dbConnection, userID,
                         profileName);
-                propertiesToUpdate = updatePropertiesByRowID(dbConnection, useNString, properties,
-                        rowIDsOfProperties);
+                if (JDBCRealmConstants.UPDATE_USER_PROPERTY_WITH_ID_OPTIMIZED_SQL.equals(sqlStmt)) {
+                    propertiesToUpdate = updatePropertiesByRowID(dbConnection, useNString, properties,
+                            rowIDsOfProperties);
+                }
             }
 
             if (!propertiesToUpdate.isEmpty()) {
