@@ -47,6 +47,8 @@ import org.wso2.carbon.user.core.exceptions.HashProviderException;
 import org.wso2.carbon.user.core.exceptions.PasswordHashingException;
 import org.wso2.carbon.user.core.hash.HashProviderFactory;
 import org.wso2.carbon.user.core.hash.PasswordHashProcessor;
+import org.wso2.carbon.user.core.hash.SelfDescribingHash;
+import org.wso2.carbon.user.core.hash.SelfDescribingPasswordHashProcessor;
 import org.wso2.carbon.user.core.hybrid.HybridJDBCConstants;
 import org.wso2.carbon.user.core.internal.UserStoreMgtDataHolder;
 import org.wso2.carbon.user.core.jdbc.caseinsensitive.JDBCCaseInsensitiveConstants;
@@ -134,6 +136,7 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
     protected int maximumUserNameListLength = -1;
     protected int queryTimeout = -1;
     private PasswordHashProcessor passwordHashProcessor;
+    private SelfDescribingPasswordHashProcessor selfDescribingPasswordHashProcessor;
 
     private static final String H2 = "h2";
     private static final String DB2 = "db2";
@@ -270,6 +273,10 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
 
         // Initialize PasswordHashProcessor
         this.passwordHashProcessor = getPasswordHashProcessor();
+        if (Boolean.parseBoolean(
+                realmConfig.getUserStoreProperty(JDBCRealmConstants.ENABLE_SELF_DESCRIBING_PASSWORD_HASH))) {
+            this.selfDescribingPasswordHashProcessor = createSelfDescribingPasswordHashProcessor();
+        }
 
 		/* Initialize user roles cache as implemented in AbstractUserStoreManager */
         initUserRolesCache();
@@ -3343,6 +3350,9 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
         }
 
         try {
+            if (selfDescribingPasswordHashProcessor != null) {
+                return selfDescribingPasswordHashProcessor.hashPassword(password, saltValue);
+            }
             return passwordHashProcessor.hashPassword(password, saltValue);
         } catch (PasswordHashingException e) {
             throw new UserStoreException(e);
@@ -3363,6 +3373,27 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
 
         if (passwordHashProcessor == null) {
             throw new UserStoreException("PasswordHashProcessor is not initialized.");
+        }
+
+        if (selfDescribingPasswordHashProcessor != null) {
+            try {
+                return selfDescribingPasswordHashProcessor.validatePassword(password, storedPassword, saltValue);
+            } catch (PasswordHashingException e) {
+                throw new UserStoreException(e);
+            }
+        }
+
+        /* A value stored while the format was on stays verifiable after it is turned off. A plain-text
+           store, with no algorithm or PLAIN_TEXT, still compares such a value as it is. */
+        String algorithm = passwordHashProcessor.getAlgorithm();
+        SelfDescribingHash storedHash = SelfDescribingHash.parse(storedPassword);
+        if (storedHash.isSelfDescribing() && algorithm != null
+                && !UserCoreConstants.RealmConfig.PASSWORD_HASH_METHOD_PLAIN_TEXT.equals(algorithm)) {
+            try {
+                return SelfDescribingPasswordHashProcessor.validateStoredHash(password, storedHash, saltValue);
+            } catch (PasswordHashingException e) {
+                throw new UserStoreException(e);
+            }
         }
 
         if (!passwordHashProcessor.hasCustomValidator()) {
@@ -3392,6 +3423,22 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
             }
         }
         return passwordHashProcessor;
+    }
+
+    /**
+     * Creates the processor for self-describing password hashes.
+     *
+     * @return The processor.
+     * @throws UserStoreException If the configuration is not supported.
+     */
+    private SelfDescribingPasswordHashProcessor createSelfDescribingPasswordHashProcessor()
+            throws UserStoreException {
+
+        try {
+            return new SelfDescribingPasswordHashProcessor(realmConfig.getUserStoreProperties());
+        } catch (PasswordHashingException e) {
+            throw new UserStoreException("Failed to initialize the self-describing password hash.", e);
+        }
     }
 
     /**

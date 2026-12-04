@@ -130,6 +130,14 @@ public class JDBCUserStoreConstants {
                 "UserStore Hashing Configurations", "{}",
                 "Configurations for UserStore Hashing in JSON format",
                 new Property[]{USER.getProperty(), STRING.getProperty(), FALSE.getProperty()});
+        setAdvancedProperty(JDBCRealmConstants.ENABLE_SELF_DESCRIBING_PASSWORD_HASH,
+                "Enable Self-Describing Password Hash", "false",
+                "Store a new password hash together with the algorithm and the parameters that produced "
+                        + "it, which allows the Password Hashing Algorithm to be changed later without "
+                        + "resetting passwords. Values already stored in this format stay verifiable "
+                        + "when this is turned off. The stored value must fit the password column "
+                        + "(255 characters by default).",
+                new Property[] { USER.getProperty(), BOOLEAN.getProperty(), FALSE.getProperty() });
         setAdvancedProperty(MULTI_ATTRIBUTE_SEPARATOR, "Multiple Attribute Separator", ",",
                 MULTI_ATTRIBUTE_SEPARATOR_DESCRIPTION,
                 new Property[] { USER.getProperty(), STRING.getProperty(), FALSE.getProperty() });

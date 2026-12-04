@@ -30,9 +30,12 @@ import org.wso2.carbon.user.core.internal.UserStoreMgtDataHolder;
 import org.wso2.carbon.utils.Secret;
 import org.wso2.carbon.utils.UnsupportedSecretTypeException;
 
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
@@ -52,6 +55,8 @@ public class PasswordHashProcessor {
 
     private HashProvider hashProvider;
     private final Map<String, String> hashConfigProperties;
+    private final String algorithm;
+    private final Map<String, String> hashParameters;
 
     /**
      * Constructs a PasswordHashProcessor instance using the provided hashing configuration properties.
@@ -64,6 +69,39 @@ public class PasswordHashProcessor {
 
         this.hashConfigProperties = hashConfigProperties;
         initializeHashProvider(hashConfigProperties);
+        this.algorithm = hashProvider != null
+                ? hashProvider.getAlgorithm()
+                : hashConfigProperties.get(PASSWORD_HASH_DIGEST_FUNCTION);
+
+        Map<String, String> parameters = new LinkedHashMap<>();
+        if (hashProvider != null && hashProvider.getParameters() != null) {
+            hashProvider.getParameters().forEach((key, value) -> {
+                if (value != null) {
+                    parameters.put(key, String.valueOf(value));
+                }
+            });
+        }
+        this.hashParameters = Collections.unmodifiableMap(parameters);
+    }
+
+    /**
+     * Returns the algorithm that hashPassword uses: the provider's identifier, or the digest function.
+     *
+     * @return The algorithm, or null when no algorithm is configured.
+     */
+    public String getAlgorithm() {
+
+        return algorithm;
+    }
+
+    /**
+     * Returns the parameters that hashPassword uses, as strings.
+     *
+     * @return The provider's parameters, or an empty map when there is no provider.
+     */
+    public Map<String, String> getHashParameters() {
+
+        return hashParameters;
     }
 
     /**
@@ -112,12 +150,18 @@ public class PasswordHashProcessor {
             if (digestFunction.equals(PASSWORD_HASH_METHOD_PLAIN_TEXT)) {
                 return new String(credentialObj.getChars());
             } else {
-                if (saltValue != null) {
-                    credentialObj.addChars(saltValue.toCharArray());
+                // Salted on a copy, because the caller's credential can be used again after hashing.
+                Secret saltedCredential = getSecret(credentialObj.getChars());
+                try {
+                    if (saltValue != null) {
+                        saltedCredential.addChars(saltValue.toCharArray());
+                    }
+                    MessageDigest messageDigest = MessageDigest.getInstance(digestFunction);
+                    byte[] byteValue = messageDigest.digest(saltedCredential.getBytes());
+                    return Base64.encode(byteValue);
+                } finally {
+                    saltedCredential.clear();
                 }
-                MessageDigest messageDigest = MessageDigest.getInstance(digestFunction);
-                byte[] byteValue = messageDigest.digest(credentialObj.getBytes());
-                return Base64.encode(byteValue);
             }
         } catch (NoSuchAlgorithmException e) {
             throw new PasswordHashingClientException("Error occurred while preparing password.", e);
@@ -183,12 +227,12 @@ public class PasswordHashProcessor {
         try {
             String digestFunction = hashConfigProperties.get(PASSWORD_HASH_DIGEST_FUNCTION);
             if (digestFunction == null || digestFunction.equals(PASSWORD_HASH_METHOD_PLAIN_TEXT)) {
-                return hashedPassword.equals(new String(credentialObj.getChars()));
+                return isEqual(hashedPassword, new String(credentialObj.getChars()));
             }
             if (hashProvider != null && hashProvider.supportsValidateHash()) {
                 return validatePasswordWithProvider(credentialObj, hashedPassword, saltValue);
             } else {
-                return hashedPassword.equals(hashPassword(password, saltValue));
+                return isEqual(hashedPassword, hashPassword(password, saltValue));
             }
         } finally {
             credentialObj.clear();
@@ -212,6 +256,19 @@ public class PasswordHashProcessor {
         } catch (HashProviderException e) {
             throw new PasswordHashingServerException("Error occurred while validating password with HashProvider.", e);
         }
+    }
+
+    /**
+     * Compares two values in constant time, so the time taken does not reveal how much of them matches.
+     *
+     * @param expected The stored value.
+     * @param actual   The computed value.
+     * @return True if the values are equal.
+     */
+    private static boolean isEqual(String expected, String actual) {
+
+        return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),
+                actual.getBytes(StandardCharsets.UTF_8));
     }
 
     /**
