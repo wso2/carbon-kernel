@@ -25,11 +25,13 @@ import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.wso2.carbon.CarbonConstants;
 import org.wso2.carbon.base.MultitenantConstants;
+import org.wso2.carbon.base.ServerConfiguration;
 import org.wso2.carbon.caching.impl.CachingConstants;
 import org.wso2.carbon.context.PrivilegedCarbonContext;
 import org.wso2.carbon.user.api.Properties;
 import org.wso2.carbon.user.api.Property;
 import org.wso2.carbon.user.api.RealmConfiguration;
+import org.wso2.carbon.user.core.NotImplementedException;
 import org.wso2.carbon.user.core.UserCoreConstants;
 import org.wso2.carbon.user.core.UserRealm;
 import org.wso2.carbon.user.core.UserStoreClientException;
@@ -68,14 +70,15 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.Enumeration;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -90,6 +93,7 @@ import javax.naming.InvalidNameException;
 import javax.naming.Name;
 import javax.naming.NamingEnumeration;
 import javax.naming.NamingException;
+import javax.naming.OperationNotSupportedException;
 import javax.naming.PartialResultException;
 import javax.naming.directory.Attribute;
 import javax.naming.directory.Attributes;
@@ -100,6 +104,7 @@ import javax.naming.ldap.Control;
 import javax.naming.ldap.LdapContext;
 import javax.naming.ldap.LdapName;
 import javax.naming.ldap.PagedResultsControl;
+import javax.naming.ldap.PagedResultsResponseControl;
 import javax.naming.ldap.Rdn;
 import javax.naming.ldap.SortControl;
 
@@ -176,19 +181,6 @@ public class UniqueIDReadOnlyLDAPUserStoreManager extends ReadOnlyLDAPUserStoreM
 
     // Regex pattern to match bracketed segments without nested brackets.
     private static final Pattern TIMESTAMP_FORMAT_PATTERN = Pattern.compile("\\[[^\\[\\]]+\\]");
-
-    // Regex patterns for LDAP timestamp formats.
-    private static final Pattern NO_FRACTION_TIMESTAMP_PATTERN = Pattern.compile("^\\d{14}([-+]\\d{4}|Z)$");
-    private static final Pattern THREE_DIGIT_FRACTION_TIMESTAMP_PATTERN =
-            Pattern.compile("^\\d{14}[,\\.]\\d{3}([-+]\\d{4}|Z)$");
-    private static final Pattern TWO_DIGIT_FRACTION_TIMESTAMP_PATTERN =
-            Pattern.compile("^\\d{14}[,\\.]\\d{2}([-+]\\d{4}|Z)$");
-    private static final Pattern ONE_DIGIT_FRACTION_TIMESTAMP_PATTERN =
-            Pattern.compile("^\\d{12}[,\\.]\\d{1}([-+]\\d{4}|Z)$");
-    private static final Pattern ONE_DIGIT_FRACTION_WITH_SECONDS_TIMESTAMP_PATTERN =
-            Pattern.compile("^\\d{14}[,\\.]\\d{1}([-+]\\d{4}|Z)$");
-    private static final Pattern ONE_DIGIT_FRACTION_WITH_MINUTES_TIMESTAMP_PATTERN =
-            Pattern.compile("^\\d{12}[,\\.]\\d{1}([-+]\\d{4}|Z)$");
 
     static {
         setAdvancedProperties();
@@ -1854,6 +1846,9 @@ public class UniqueIDReadOnlyLDAPUserStoreManager extends ReadOnlyLDAPUserStoreM
                         generatePaginatedList(pageIndex, offset, pageSize, tempGroupList, finalGroups);
                         int needMore = pageSize - finalGroups.size();
                         if (needMore == 0) {
+                            releasePagedSearchSession(ldapContext,
+                                    parseControls(ldapContext.getResponseControls()), searchBase, searchFilter,
+                                    searchControls, sortAttribute);
                             break;
                         }
                     }
@@ -2235,6 +2230,8 @@ public class UniqueIDReadOnlyLDAPUserStoreManager extends ReadOnlyLDAPUserStoreM
                     generatePaginatedGroupsList(pageIndex, offset, pageSize, tempGroupsList, groups);
                     int needMore = pageSize - groups.size();
                     if (needMore == 0) {
+                        releasePagedSearchSession(ldapContext, parseControls(ldapContext.getResponseControls()),
+                                searchBase, groupFilter, searchControls, sortingProperty);
                         break;
                     }
                     cookie = parseControls(ldapContext.getResponseControls());
@@ -2462,6 +2459,158 @@ public class UniqueIDReadOnlyLDAPUserStoreManager extends ReadOnlyLDAPUserStoreM
         }
         // We need to subtract 1 since indexes are starting from 0.
         return givenOffset - 1;
+    }
+
+    /**
+     * Lists one page of this store's role names through LDAP paged results when the server-wide switch
+     * UserStore/enablePaginatedGroupListing (deployment.toml user_store_commons.enable_paginated_group_listing) is
+     * on: one based start index, a limit above MaxRoleNameListLength is reset to it, '*' a wildcard, a blank filter
+     * lists every role. Counting stays unsupported, so the caller receives the page without a total. With the
+     * switch on, a directory that does not page is an error.
+     */
+    @Override
+    protected String[] doGetRoleNames(String filter, int limit, int offset) throws UserStoreException {
+
+        if (!Boolean.parseBoolean(ServerConfiguration.getInstance()
+                .getFirstProperty(UserCoreConstants.PROP_ENABLE_PAGINATED_GROUP_LISTING))) {
+            // Off by default: the caller keeps the unpaginated listing it used before.
+            throw new NotImplementedException("Paginated group listing is not enabled for the LDAP user stores.");
+        }
+        if (limit == 0 || !readGroupsEnabled) {
+            return new String[0];
+        }
+        // Same window as the paged role listing of the JDBC user store.
+        int pageSize = resolveGroupListLimit(limit);
+        int resolvedOffset = resolveListOffset(offset);
+        int searchTime;
+        try {
+            searchTime = Integer.parseInt(
+                    realmConfig.getUserStoreProperty(UserCoreConstants.RealmConfig.PROPERTY_MAX_SEARCH_TIME));
+        } catch (NumberFormatException e) {
+            searchTime = UserCoreConstants.MAX_SEARCH_TIME;
+        }
+        String roleNameAttribute = realmConfig.getUserStoreProperty(LDAPConstants.GROUP_NAME_ATTRIBUTE);
+        String searchFilter = "(&" + realmConfig.getUserStoreProperty(LDAPConstants.GROUP_NAME_LIST_FILTER) + "("
+                + roleNameAttribute + "=" + escapeSpecialCharactersForFilterWithStarAsRegex(
+                StringUtils.isBlank(filter) ? "*" : filter) + "))";
+        SearchControls searchControls = new SearchControls();
+        searchControls.setSearchScope(SearchControls.SUBTREE_SCOPE);
+        searchControls.setTimeLimit(searchTime);
+        searchControls.setReturningAttributes(new String[]{roleNameAttribute});
+        String domain = realmConfig.getUserStoreProperty(UserCoreConstants.RealmConfig.PROPERTY_DOMAIN_NAME);
+        String[] searchBases = realmConfig.getUserStoreProperty(LDAPConstants.GROUP_SEARCH_BASE).split("#");
+        if (log.isDebugEnabled()) {
+            log.debug("Listing a page of roles. Filter: " + searchFilter + ", page size: " + pageSize + ", offset: "
+                    + resolvedOffset);
+        }
+        List<String> page = new ArrayList<>();
+        // Names are carried across directory pages and search bases and cut into blocks of exactly pageSize names,
+        // as many as a directory page yields, so generatePaginatedList sees full blocks until the last one and the
+        // offset stays exact. A name present under two search bases is listed once.
+        List<String> carried = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        int pageIndex = -1;
+        LdapContext ldapContext = (LdapContext) connectionSource.getContext();
+        NamingEnumeration<SearchResult> answer = null;
+        // The paged session still open when the listing ends early, released before the context goes back to the pool.
+        byte[] outstandingCookie = null;
+        String outstandingSearchBase = null;
+        try {
+            Control[] firstPageControls = new Control[]{new PagedResultsControl(pageSize, Control.CRITICAL),
+                    new SortControl(roleNameAttribute, Control.NONCRITICAL)};
+            for (String searchBase : searchBases) {
+                ldapContext.setRequestControls(firstPageControls);
+                byte[] cookie;
+                try {
+                    do {
+                        JNDIUtil.closeNamingEnumeration(answer);
+                        answer = ldapContext.search(escapeDNForSearch(searchBase), searchFilter, searchControls);
+                        while (answer.hasMoreElements()) {
+                            Attributes attributes = answer.next().getAttributes();
+                            Attribute attribute = attributes == null ? null : attributes.get(roleNameAttribute);
+                            if (attribute != null) {
+                                String name = UserCoreUtil.addDomainToName((String) attribute.get(), domain);
+                                if (seen.add(name)) {
+                                    carried.add(name);
+                                }
+                            }
+                        }
+                        Control[] responseControls = ldapContext.getResponseControls();
+                        if (!hasPagedResultsResponseControl(responseControls)) {
+                            // No paged results response control: the directory refused the control (OpenLDAP answers
+                            // adminLimitExceeded, which hasMoreElements() swallows) or ignored it, so this is not a
+                            // page. Paging was switched on explicitly, so this is reported, not hidden.
+                            throw new UserStoreException("The directory of the user store domain " + domain
+                                    + " did not honour the paged results control.");
+                        }
+                        cookie = parseControls(responseControls);
+                        outstandingCookie = cookie;
+                        outstandingSearchBase = searchBase;
+                        while (carried.size() >= pageSize && page.size() < pageSize) {
+                            List<String> block = new ArrayList<>(carried.subList(0, pageSize));
+                            carried.subList(0, pageSize).clear();
+                            pageIndex++;
+                            generatePaginatedList(pageIndex, resolvedOffset, pageSize, block, page);
+                        }
+                        if (page.size() >= pageSize) {
+                            releasePagedSearchSession(ldapContext, cookie, searchBase, searchFilter, searchControls,
+                                    roleNameAttribute);
+                            outstandingCookie = null;
+                            break;
+                        }
+                        ldapContext.setRequestControls(new Control[]{new PagedResultsControl(pageSize, cookie,
+                                Control.CRITICAL), new SortControl(roleNameAttribute, Control.NONCRITICAL)});
+                    } while (cookie != null && cookie.length != 0);
+                } catch (PartialResultException e) {
+                    // A referral the search itself reports ends this search base as in the unpaginated listing (one
+                    // returned alongside entries is deferred by JNDI and ignored, as there); what was read is kept
+                    // and the next search base is read.
+                    String message = "Error occurred while listing a page of role names. SearchBase: " + searchBase
+                            + " ConstructedFilter: " + searchFilter;
+                    if (!isIgnorePartialResultException()) {
+                        throw new UserStoreException(message, e);
+                    }
+                    if (log.isDebugEnabled()) {
+                        log.debug(message, e);
+                    }
+                }
+                if (page.size() >= pageSize) {
+                    break;
+                }
+            }
+            if (!carried.isEmpty() && page.size() < pageSize) {
+                pageIndex++;
+                generatePaginatedList(pageIndex, resolvedOffset, pageSize, carried, page);
+            }
+        } catch (OperationNotSupportedException e) {
+            // unavailableCriticalExtension or unwillingToPerform: the directory rejected the control up front.
+            throw new UserStoreException("Paged results are not supported by the directory of the user store "
+                    + "domain: " + domain, e);
+        } catch (NamingException | IOException e) {
+            throw new UserStoreException("Error occurred while listing a page of role names. ConstructedFilter: "
+                    + searchFilter, e);
+        } finally {
+            JNDIUtil.closeNamingEnumeration(answer);
+            releasePagedSearchSession(ldapContext, outstandingCookie, outstandingSearchBase, searchFilter, searchControls,
+                    roleNameAttribute);
+            JNDIUtil.closeContext(ldapContext);
+        }
+        return page.toArray(new String[0]);
+    }
+
+    /**
+     * Whether the directory answered with the paged results response control, i.e. honoured the request control.
+     */
+    private static boolean hasPagedResultsResponseControl(Control[] controls) {
+
+        if (controls != null) {
+            for (Control control : controls) {
+                if (control instanceof PagedResultsResponseControl) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -2721,7 +2870,7 @@ public class UniqueIDReadOnlyLDAPUserStoreManager extends ReadOnlyLDAPUserStoreM
                 char currentChar = dnPartial.charAt(i);
                 switch (currentChar) {
                 case '\\':
-                    if (dnPartial.charAt(i + 1) == '*') {
+                    if (i + 1 < dnPartial.length() && dnPartial.charAt(i + 1) == '*') {
                         sb.append("\\2a");
                         i++;
                         break;
@@ -3225,8 +3374,23 @@ public class UniqueIDReadOnlyLDAPUserStoreManager extends ReadOnlyLDAPUserStoreM
         return true;
     }
 
-    protected void processAttributesAfterRetrievalWithID(String userID, Map<String, String> userStorePropertyValues,
-                                                         String profileName) {
+    protected void processAttributesAfterRetrievalWithID(String userID, Map<String,
+            String> userStorePropertyValues, String profileName) {
+
+        processAttributesAfterRetrievalWithID(userStorePropertyValues);
+    }
+
+    protected void processAttributesAfterRetrievalWithIDWithException(String userID, Map<String,
+            String> userStorePropertyValues, String profileName) throws UserStoreException {
+
+        try {
+            processAttributesAfterRetrievalWithID(userID, userStorePropertyValues, profileName);
+        } catch (DateTimeParseException | IllegalArgumentException e) {
+            throw new UserStoreException("Invalid timestamp format", e);
+        }
+    }
+
+    private void processAttributesAfterRetrievalWithID(Map<String, String> userStorePropertyValues) {
 
         String timestampAttributesProperty = Optional.ofNullable(realmConfig
                 .getUserStoreProperty(UserStoreConfigConstants.timestampAttributes)).orElse(StringUtils.EMPTY);
@@ -3242,10 +3406,13 @@ public class UniqueIDReadOnlyLDAPUserStoreManager extends ReadOnlyLDAPUserStoreM
                 logger.debug("Retrieved user store properties before type conversions: " + userStorePropertyValues);
             }
 
-            Map<String, String> convertedTimestampAttributeValues = Arrays.stream(timestampAttributes)
-                    .filter(attribute -> userStorePropertyValues.get(attribute) != null)
-                    .collect(Collectors.toMap(Function.identity(),
-                            attribute -> convertDateFormatFromLDAP(userStorePropertyValues.get(attribute))));
+            Map<String, String> convertedTimestampAttributeValues = new HashMap<>();
+            for (String attribute : timestampAttributes) {
+                if (userStorePropertyValues.get(attribute) != null) {
+                    convertedTimestampAttributeValues.put(attribute,
+                            LDAPUtil.convertToStandardTimeFormat(realmConfig, userStorePropertyValues.get(attribute)));
+                }
+            }
 
             if (logger.isDebugEnabled()) {
                 logger.debug("Converted timestamp attribute values: " + convertedTimestampAttributeValues);
@@ -3287,6 +3454,29 @@ public class UniqueIDReadOnlyLDAPUserStoreManager extends ReadOnlyLDAPUserStoreM
 
         SearchResult result = results.next();
         return result.getNameInNamespace();
+    }
+
+    /**
+     * Release any outstanding server-side sorted/paged search session (RFC 2696 cancellation) before the LDAP
+     * context is returned to the JNDI connection pool, so a reused connection does not carry a still-active sort.
+     */
+    private void releasePagedSearchSession(LdapContext ldapContext, byte[] cookie, String searchBase,
+                                           String searchFilter, SearchControls searchControls, String sortAttribute) {
+
+        if (cookie == null || cookie.length == 0) {
+            return;
+        }
+        try {
+            ldapContext.setRequestControls(new Control[]{new PagedResultsControl(0, cookie, Control.CRITICAL),
+                    new SortControl(sortAttribute, Control.NONCRITICAL)});
+            JNDIUtil.closeNamingEnumeration(
+                    ldapContext.search(escapeDNForSearch(searchBase), searchFilter, searchControls));
+        } catch (NamingException | IOException e) {
+            if (log.isDebugEnabled()) {
+                log.debug("Error while releasing the outstanding paged search session before returning the LDAP "
+                        + "context to the connection pool.", e);
+            }
+        }
     }
 
     /**
@@ -3402,12 +3592,17 @@ public class UniqueIDReadOnlyLDAPUserStoreManager extends ReadOnlyLDAPUserStoreM
                              */
                             users = membershipGroupFilterPostProcessing(isUsernameFiltering, isClaimFiltering,
                                     expressionConditions, tempUsersList);
+                            releasePagedSearchSession(ldapContext, parseControls(ldapContext.getResponseControls()),
+                                    searchBase, searchFilter, searchControls, userNameAttribute);
                             break;
                         } else {
                             // Handle pagination depending on given offset, i.e. start index.
                             generatePaginatedUserList(pageIndex, offset, pageSize, tempUsersList, users);
                             int needMore = pageSize - users.size();
                             if (needMore == 0) {
+                                releasePagedSearchSession(ldapContext,
+                                        parseControls(ldapContext.getResponseControls()), searchBase, searchFilter,
+                                        searchControls, userNameAttribute);
                                 break;
                             }
                         }
@@ -4086,9 +4281,9 @@ public class UniqueIDReadOnlyLDAPUserStoreManager extends ReadOnlyLDAPUserStoreM
                     }
                     group.setGroupName(groupName);
                 } else if (realmConfig.getUserStoreProperty(GROUP_CREATED_DATE_ATTRIBUTE).equals(attributeId)) {
-                    group.setCreatedDate(this.convertToStandardTimeFormat(value));
+                    group.setCreatedDate(LDAPUtil.convertToStandardTimeFormat(realmConfig, value));
                 } else if (realmConfig.getUserStoreProperty(GROUP_LAST_MODIFIED_DATE_ATTRIBUTE).equals(attributeId)) {
-                    group.setLastModifiedDate(this.convertToStandardTimeFormat(value));
+                    group.setLastModifiedDate(LDAPUtil.convertToStandardTimeFormat(realmConfig, value));
                 } else {
                     log.error("Unsupported group attribute: when building the group response object" + attributeId);
                 }
@@ -4104,45 +4299,6 @@ public class UniqueIDReadOnlyLDAPUserStoreManager extends ReadOnlyLDAPUserStoreM
             group.setLastModifiedDate(group.getCreatedDate());
         }
         return group;
-    }
-
-    /**
-     * Covert the LDAP timestamp format (Zulutime) to the generic timestamp supported by the identity server.
-     * Refer to the "Generalized Time" section in the spec: https://www.ietf.org/rfc/rfc4517.txt.
-     *
-     * @param dateTimestamp Ldap timestamp.
-     * @return Given timestamp in the standard format.
-     * @throws UserStoreException If an error occurred while converting timestamp or if unsupported timestamp
-     *                            configured in the userstore.
-     */
-    private String convertToStandardTimeFormat(String dateTimestamp) throws UserStoreException {
-
-        if (StringUtils.isBlank(dateTimestamp)) {
-            return dateTimestamp;
-        }
-        String userstoreTimestampFormat = realmConfig.getUserStoreProperty(dateAndTimePattern);
-        if (StringUtils.isNotBlank(userstoreTimestampFormat) &&
-                !StringUtils.equals(userstoreTimestampFormat, DEFAULT_LDAP_TIME_FORMATS_PATTERN)) {
-            try {
-                return OffsetDateTime.parse(dateTimestamp, DateTimeFormatter.ofPattern(userstoreTimestampFormat))
-                        .toInstant()
-                        .toString();
-            } catch (DateTimeParseException e) {
-                throw new UserStoreException("Invalid timestamp format for pattern: " + userstoreTimestampFormat, e);
-            }
-        }
-
-        String derivedTimeStampPattern = deriveTimestampFormat(dateTimestamp);
-        if (StringUtils.isNotBlank(derivedTimeStampPattern)) {
-            try {
-                return OffsetDateTime.parse(dateTimestamp, DateTimeFormatter.ofPattern(derivedTimeStampPattern))
-                        .toInstant()
-                        .toString();
-            } catch (DateTimeParseException e) {
-                throw new UserStoreException("Invalid timestamp format for pattern: " + derivedTimeStampPattern, e);
-            }
-        }
-        throw new UserStoreException("Unsupported LDAP timestamp format: " + dateTimestamp);
     }
 
     /**
@@ -4474,47 +4630,9 @@ public class UniqueIDReadOnlyLDAPUserStoreManager extends ReadOnlyLDAPUserStoreM
             Attribute attr = sr.getAttributes().get(timestampAttributeName);
             if (attr != null) {
                 String sampleTimestamp = (String) attr.get();
-                return deriveTimestampFormat(sampleTimestamp);
+                return LDAPUtil.deriveTimestampFormat(sampleTimestamp);
             }
         }
-        return null;
-    }
-
-    /**
-     * Derives the timestamp format based on the provided timestamp string.
-     * The patterns checked here correspond to formats defined in DEFAULT_LDAP_TIME_FORMATS_PATTERN
-     * ("[uuuuMMddHHmmss[,SSS][.SSS]X][uuuuMMddHHmmss[,SS][.SS]X][uuuuMMddHHmm[,S][.S]X]").
-     *
-     * @param timestamp The timestamp string to analyze.
-     * @return The derived timestamp format, or null if no matching format is found.
-     */
-    private static String deriveTimestampFormat(String timestamp) {
-
-        if (StringUtils.isBlank(timestamp)) {
-            return null;
-        }
-
-        // Case 1: 14 digits with no fractional seconds.
-        if (NO_FRACTION_TIMESTAMP_PATTERN.matcher(timestamp).matches()) {
-            return "uuuuMMddHHmmssX";
-        }
-        // Case 2: 14 digits with 3-digit fraction.
-        else if (THREE_DIGIT_FRACTION_TIMESTAMP_PATTERN.matcher(timestamp).matches()) {
-            return timestamp.contains(",") ? "uuuuMMddHHmmss,SSSX" : "uuuuMMddHHmmss.SSSX";
-        }
-        // Case 3: 14 digits with 2-digit fraction.
-        else if (TWO_DIGIT_FRACTION_TIMESTAMP_PATTERN.matcher(timestamp).matches()) {
-            return timestamp.contains(",") ? "uuuuMMddHHmmss,SSX" : "uuuuMMddHHmmss.SSX";
-        }
-        // Case 4: 14 digits with 1-digit fraction (seconds precision).
-        else if (ONE_DIGIT_FRACTION_WITH_SECONDS_TIMESTAMP_PATTERN.matcher(timestamp).matches()) {
-            return timestamp.contains(",") ? "uuuuMMddHHmmss,SX" : "uuuuMMddHHmmss.SX";
-        }
-        // Case 5: 12 digits with 1-digit fraction (minutes precision).
-        else if (ONE_DIGIT_FRACTION_WITH_MINUTES_TIMESTAMP_PATTERN.matcher(timestamp).matches()) {
-            return timestamp.contains(",") ? "uuuuMMddHHmm,SX" : "uuuuMMddHHmm.SX";
-        }
-
         return null;
     }
 }

@@ -513,6 +513,21 @@
       Security configurations
     -->
     <Security>
+        {% if security.pkcs11_provider is defined %}
+        <!--
+            SunPKCS11 providers, one per PKCS11 token. The launcher adds them to the JVM after the JDK providers,
+            before the server starts. Key stores refer to them as SunPKCS11-<Name>.
+        -->
+        <PKCS11Providers>
+            {% for provider in security.pkcs11_provider %}
+            <Provider>
+                <!-- Same value as the 'name' in the SunPKCS11 configuration file -->
+                <Name>{{provider.name}}</Name>
+                <ConfigFile>{{provider.config_file}}</ConfigFile>
+            </Provider>
+            {% endfor %}
+        </PKCS11Providers>
+        {% endif %}
         <!--
             KeyStore which will be used for encrypting/decrypting passwords
             and other sensitive information.
@@ -523,6 +538,10 @@
             <Location>${carbon.home}/repository/resources/security/{{keystore.primary.file_name}}</Location>
             <!-- Keystore type (JKS/PKCS12 etc.)-->
             <Type>{{keystore.primary.type}}</Type>
+            {% if keystore.primary.provider is defined %}
+            <!-- JCA provider of the key store, for example the SunPKCS11 instance of a token (PKCS11) -->
+            <Provider>{{keystore.primary.provider}}</Provider>
+            {% endif %}
             <!-- Keystore password-->
             <Password>{{keystore.primary.password}}</Password>
             <!-- Private Key alias-->
@@ -534,6 +553,22 @@
         <TenantKeyStore>
             <!-- Keystore type (JKS/PKCS12 etc.)-->
             <Type>{{keystore.tenant.type}}</Type>
+            {% if keystore.tenant.key_algorithm is defined %}
+            <!-- Key algorithm of the generated tenant key pair. Only RSA is supported. -->
+            <KeyAlgorithm>{{keystore.tenant.key_algorithm}}</KeyAlgorithm>
+            {% endif %}
+            {% if keystore.tenant.key_size is defined %}
+            <!-- Key size (bits) of the generated tenant key pair. A multiple of 1024 between 2048 and 8192. -->
+            <KeySize>{{keystore.tenant.key_size}}</KeySize>
+            {% endif %}
+            {% if keystore.tenant.provider is defined %}
+            <!-- JCA provider of the PKCS11 token that holds tenant keys (Type PKCS11 only). -->
+            <Provider>{{keystore.tenant.provider}}</Provider>
+            {% endif %}
+            {% if keystore.tenant.password is defined %}
+            <!-- User PIN of the PKCS11 token that holds tenant keys (Type PKCS11 only). -->
+            <Password>{{keystore.tenant.password}}</Password>
+            {% endif %}
         </TenantKeyStore>
 
         <!--
@@ -577,6 +612,10 @@
                 <Location>${carbon.home}/repository/resources/security/{{keystore.file_name}}</Location>
                 <!-- Keystore type (JKS/PKCS12 etc.)-->
                 <Type>{{keystore.type}}</Type>
+                {% if keystore.provider is defined %}
+                <!-- JCA provider of the key store, for example the SunPKCS11 instance of a token (PKCS11) -->
+                <Provider>{{keystore.provider}}</Provider>
+                {% endif %}
                 <!-- Keystore password-->
                 <Password>{{keystore.password}}</Password>
                 <!-- Private Key alias-->
@@ -870,6 +909,10 @@
     <!-- Configure password validity period for initially set password -->
     <DefaultPasswordValidityPeriod>{{password.default_validity_period}}</DefaultPasswordValidityPeriod>
 
+    <!-- Exclude the roles and groups claims from the user claims when the user is not assigned to any
+         role or group. When set to false, any previously resolved value for those claims is retained. -->
+    <SkipGroupRolesFromUserClaims>{{server.skip_group_roles_from_user_claims | default('true')}}</SkipGroupRolesFromUserClaims>
+
     <!-- Configure JCE provider -->
     {% if jce_provider.provider_name is defined %}
         <JCEProvider>{{jce_provider.provider_name}}</JCEProvider>
@@ -925,6 +968,7 @@
         <enableCircuitBreakerForUserStores>{{user_store_commons.enable_circuit_breaker_for_user_stores}}</enableCircuitBreakerForUserStores>
         <maxConnectionRetryCount>{{user_store_commons.max_connection_retry_count}}</maxConnectionRetryCount>
         <minConnectionRetryDelayInMilliSeconds>{{user_store_commons.min_connection_retry_delay_in_milli_seconds}}</minConnectionRetryDelayInMilliSeconds>
+        <enablePaginatedGroupListing>{{user_store_commons.enable_paginated_group_listing}}</enablePaginatedGroupListing>
     </UserStore>
 
     <KeyStoreDataPersistenceManager>
@@ -976,5 +1020,14 @@
         <Service>{{service}}</Service>
         {% endfor %}
     </DeniedAdminServices>
+
+    {% if server.webapp.watched_resource_reload_enabled is defined %}
+    <!-- Reload a deployed webapp's context when a watched resource (WEB-INF/web.xml, WEB-INF/lib,
+         WEB-INF/classes) is modified at runtime. Set false to stop the spurious reload seen on
+         NFS-shared, multi-node deployments. Unrelated to JSP hot deployment. -->
+    <WebappManagement>
+        <WatchedResourceReloadEnabled>{{server.webapp.watched_resource_reload_enabled}}</WatchedResourceReloadEnabled>
+    </WebappManagement>
+    {% endif %}
 
 </Server>

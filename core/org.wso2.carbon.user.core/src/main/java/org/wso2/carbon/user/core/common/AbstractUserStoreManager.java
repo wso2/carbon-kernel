@@ -2227,7 +2227,7 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
                     realmConfig.getUserStoreProperty(UserCoreConstants.RealmConfig.PROPERTY_DOMAIN_NAME));
             String errorCode = ErrorMessages.ERROR_CODE_NON_EXISTING_USER.getCode();
             handleGetUserClaimValuesFailure(errorCode, errorMessage, userName, null, profileName);
-            throw new UserStoreException(errorCode + " - " + errorMessage);
+            throw new UserStoreException(errorCode + " - " + errorMessage, errorCode);
         }
 
         if (profileName == null || profileName.trim().length() == 0) {
@@ -2286,7 +2286,7 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
                     realmConfig.getUserStoreProperty(UserCoreConstants.RealmConfig.PROPERTY_DOMAIN_NAME));
             String errorCode = ErrorMessages.ERROR_CODE_NON_EXISTING_USER.getCode();
             handleGetUserClaimValuesFailure(errorCode, errorMessage, userName, null, profileName);
-            throw new UserStoreException(errorCode + " - " + errorMessage);
+            throw new UserStoreException(errorCode + " - " + errorMessage, errorCode);
         }
         // check for null claim list
         if (claims == null) {
@@ -4174,7 +4174,7 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
                         realmConfig.getUserStoreProperty(UserCoreConstants.RealmConfig.PROPERTY_DOMAIN_NAME));
                 String errorCode = ErrorMessages.ERROR_CODE_NON_EXISTING_USER.getCode();
                 handleUpdateCredentialByAdminFailure(errorCode, errorMessage, userName, newCredential);
-                throw new UserStoreException(errorCode + "-" + errorMessage);
+                throw new UserStoreException(errorCode + "-" + errorMessage, errorCode);
             }
 
             try {
@@ -4409,7 +4409,7 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
                     realmConfig.getUserStoreProperty(UserCoreConstants.RealmConfig.PROPERTY_DOMAIN_NAME));
             String errorCode = ErrorMessages.ERROR_CODE_NON_EXISTING_USER.getCode();
             handleDeleteUserFailure(errorCode, errorMessage, userName);
-            throw new UserStoreException(errorCode + " - " + errorMessage);
+            throw new UserStoreException(errorCode + " - " + errorMessage, errorCode);
         }
 
         // Remove users from internal role mapping
@@ -4535,7 +4535,7 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
                     realmConfig.getUserStoreProperty(UserCoreConstants.RealmConfig.PROPERTY_DOMAIN_NAME));
             String errorCode = ErrorMessages.ERROR_CODE_NON_EXISTING_USER.getCode();
             handleSetUserClaimValueFailure(errorCode, errorMessage, userName, claimURI, claimValue, profileName);
-            throw new UserStoreException(errorCode + " - " + errorMessage);
+            throw new UserStoreException(errorCode + " - " + errorMessage, errorCode);
         }
 
         // #################### <Listeners> #####################################################
@@ -4679,7 +4679,7 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
                     realmConfig.getUserStoreProperty(UserCoreConstants.RealmConfig.PROPERTY_DOMAIN_NAME));
             String errorCode = ErrorMessages.ERROR_CODE_NON_EXISTING_USER.getCode();
             handleSetUserClaimValuesFailure(errorCode, errorMessage, userName, claims, profileName);
-            throw new UserStoreException(errorCode + " - " + errorMessage);
+            throw new UserStoreException(errorCode + " - " + errorMessage, errorCode);
         }
         if (claims == null) {
             claims = new HashMap<>();
@@ -4843,7 +4843,7 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
                     realmConfig.getUserStoreProperty(UserCoreConstants.RealmConfig.PROPERTY_DOMAIN_NAME));
             String errorCode = ErrorMessages.ERROR_CODE_NON_EXISTING_USER.getCode();
             handleDeleteUserClaimValueFailure(errorCode, errorMessage, userName, claimURI, profileName);
-            throw new UserStoreException(errorCode + " - " + errorMessage);
+            throw new UserStoreException(errorCode + " - " + errorMessage, errorCode);
         }
 
         // #################### <Listeners> #####################################################
@@ -4986,7 +4986,7 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
                     realmConfig.getUserStoreProperty(UserCoreConstants.RealmConfig.PROPERTY_DOMAIN_NAME));
             String errorCode = ErrorMessages.ERROR_CODE_NON_EXISTING_USER.getCode();
             handleDeleteUserClaimValuesFailure(errorCode, errorMessage, userName, claims, profileName);
-            throw new UserStoreException(errorCode + " - " + errorMessage);
+            throw new UserStoreException(errorCode + " - " + errorMessage, errorCode);
         }
 
         if (claims == null) {
@@ -6664,18 +6664,23 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
     public abstract boolean doCheckIsUserInRole(String userName, String roleName) throws UserStoreException;
 
     /**
+     * Check whether the user with the given user ID is in the given role. User store managers that can check role
+     * membership by user ID directly should override this. By default, the user name is resolved from the user ID and
+     * {@link #doCheckIsUserInRole(String, String)} is used, so that user store managers which only implement the
+     * user name based check, such as custom user store managers, keep working for ID based callers.
+     *
      * @param userID   user ID.
-     * @param roleName role name.
-     * @return true if user uis in the given role.
+     * @param roleName role name without the user store domain.
+     * @return true if user is in the given role.
      * @throws UserStoreException An unexpected exception has occurred.
      */
     public boolean doCheckIsUserInRoleWithID(String userID, String roleName) throws UserStoreException {
 
-        if (log.isDebugEnabled()) {
-            log.debug("doCheckIsUserInRoleWithID operation is not implemented in: " + this.getClass());
+        String userName = doGetUserNameFromUserID(userID);
+        if (StringUtils.isEmpty(userName)) {
+            return false;
         }
-        throw new NotImplementedException(
-                "doCheckIsUserInRoleWithID operation is not implemented in: " + this.getClass());
+        return doCheckIsUserInRole(userName, roleName);
     }
 
     /**
@@ -6870,6 +6875,77 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
 
         handlePostGetUserList(null, null, new ArrayList<>(Arrays.asList(userList)), true);
         return userList;
+    }
+
+    /**
+     * Lists one page of a user store's role names, ordered by name; throws NotImplementedException if it cannot page.
+     * The offset is a one based start index and a limit above MaxRoleNameListLength is reset to it. In the filter,
+     * '*' is the wildcard ('?' matches one character) and '_' and '%' are not escaped.
+     */
+    public String[] listRoleNames(String filter, int limit, int offset) throws UserStoreException {
+
+        AbstractUserStoreManager userStoreManager = resolveUserStoreForRoleFilter(filter);
+        return userStoreManager.doGetRoleNames(UserCoreUtil.removeDomainFromName(filter), limit, offset);
+    }
+
+    /**
+     * Counts the role names listRoleNames can return for the filter; throws NotImplementedException if it cannot.
+     */
+    public long countRoleNames(String filter) throws UserStoreException {
+
+        AbstractUserStoreManager userStoreManager = resolveUserStoreForRoleFilter(filter);
+        return userStoreManager.doCountRoleNames(UserCoreUtil.removeDomainFromName(filter));
+    }
+
+    /**
+     * Resolves the single user store a domain qualified role filter belongs to.
+     */
+    private AbstractUserStoreManager resolveUserStoreForRoleFilter(String filter) throws UserStoreException {
+
+        int index = filter == null ? -1 : filter.indexOf(CarbonConstants.DOMAIN_SEPARATOR);
+        if (index <= 0) {
+            // A filter without a domain spans every user store and the hybrid roles.
+            throw new NotImplementedException("Paginated role listing requires a domain qualified filter.");
+        }
+        String domain = filter.substring(0, index);
+        if (isAnInternalRole(filter)) {
+            // Hybrid roles are not held in a user store.
+            throw new NotImplementedException("Paginated role listing is not supported for the domain: " + domain);
+        }
+        UserStoreManager userStoreManager = getSecondaryUserStoreManager(domain);
+        if (userStoreManager == null) {
+            throw new UserStoreClientException("Invalid Domain Name.");
+        }
+        if (!(userStoreManager instanceof AbstractUserStoreManager)) {
+            throw new NotImplementedException("Paginated role listing is not supported for the domain: " + domain);
+        }
+        // The flag getRoleNames checks before reading a user store's roles, on the caller and on the store itself.
+        if (!readGroupsEnabled || !((AbstractUserStoreManager) userStoreManager).readGroupsEnabled) {
+            throw new NotImplementedException("Group reading is not enabled for the domain: " + domain);
+        }
+        return (AbstractUserStoreManager) userStoreManager;
+    }
+
+    /**
+     * Lists one page of this store's role names. Stores that can page their role listing override this.
+     */
+    protected String[] doGetRoleNames(String filter, int limit, int offset) throws UserStoreException {
+
+        if (log.isDebugEnabled()) {
+            log.debug("Paginated doGetRoleNames is not implemented in: " + this.getClass());
+        }
+        throw new NotImplementedException("Paginated doGetRoleNames is not implemented in: " + this.getClass());
+    }
+
+    /**
+     * Counts this store's role names matching the filter. Overridden together with the paginated doGetRoleNames.
+     */
+    protected long doCountRoleNames(String filter) throws UserStoreException {
+
+        if (log.isDebugEnabled()) {
+            log.debug("doCountRoleNames is not implemented in: " + this.getClass());
+        }
+        throw new NotImplementedException("doCountRoleNames is not implemented in: " + this.getClass());
     }
 
     /**
@@ -9059,7 +9135,7 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
         Map<String, String> userPropertyValues = this.getUserPropertyValues(userName, properties,
                 profileName);
 
-        processAttributesAfterRetrieval(userName, userPropertyValues, profileName);
+        processAttributesAfterRetrievalWithException(userName, userPropertyValues, profileName);
 
         List<String> getAgain = new ArrayList<>();
         Map<String, String> finalValues = new HashMap<>();
@@ -9161,6 +9237,8 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
 
         if (rolesAndGroups != null && rolesAndGroups.length > 0) {
             finalValues.put(rolesAndGroupsClaim, getMultiValuedString(Arrays.asList(rolesAndGroups)));
+        } else if (isEmptyRolesAndGroupsClaimsSkipped()) {
+            finalValues.remove(rolesAndGroupsClaim);
         }
 
         if (isGroupsVsRolesSeparationImprovementsEnabled(realmConfig)) {
@@ -9174,10 +9252,14 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
 
             if (roles != null && roles.length > 0) {
                 finalValues.put(rolesClaim, getMultiValuedString(Arrays.asList(roles)));
+            } else if (isEmptyRolesAndGroupsClaimsSkipped()) {
+                finalValues.remove(rolesClaim);
             }
 
             if (groups != null && groups.length > 0) {
                 finalValues.put(groupsClaim, getMultiValuedString(Arrays.asList(groups)));
+            } else if (isEmptyRolesAndGroupsClaimsSkipped()) {
+                finalValues.remove(groupsClaim);
             }
         }
         return finalValues;
@@ -9193,6 +9275,19 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
     protected void processAttributesAfterRetrieval(String userName, Map<String, String> userAttributes,
                                                    String profileName) {
         // Not implemented for AbstractUserStoreManager, may have implementations at subclasses.
+    }
+
+    /**
+     * Handles the processing of any special user store attribute values after retrieval.
+     *
+     * @param userName       Username of the user.
+     * @param userAttributes Un-processed map (user store attribute name -> attribute value) of user store.
+     * @param profileName    Profile name of the user.
+     */
+    protected void processAttributesAfterRetrievalWithException(String userName, Map<String, String> userAttributes,
+                                                   String profileName) throws UserStoreException {
+
+        processAttributesAfterRetrieval(userName, userAttributes, profileName);
     }
 
     /**
@@ -9213,10 +9308,28 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
      * @param userID         User ID of the user.
      * @param userAttributes Un-processed map (user store attribute name -> attribute value) of user store.
      * @param profileName    Profile name of the user.
+     *
+     * @deprecated Please use {@link #processAttributesAfterRetrievalWithIDWithException(String, Map, String)}
+     * instead which throws UserStoreException.
+     * This method is kept for backward compatibility and will be removed in future releases.
      */
+    @Deprecated
     protected void processAttributesAfterRetrievalWithID(String userID, Map<String, String> userAttributes,
                                                          String profileName) {
         // Not implemented for AbstractUserStoreManager, may have implementations at subclasses.
+    }
+
+    /**
+     * Handles the processing of any special user store attribute values after retrieval.
+     *
+     * @param userID         User ID of the user.
+     * @param userAttributes Un-processed map (user store attribute name -> attribute value) of user store.
+     * @param profileName    Profile name of the user.
+     */
+    protected void processAttributesAfterRetrievalWithIDWithException(String userID, Map<String, String> userAttributes,
+                                                         String profileName) throws UserStoreException {
+
+       processAttributesAfterRetrievalWithID(userID, userAttributes, profileName);
     }
 
     /**
@@ -10975,7 +11088,7 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
         Map<String, Map<String, String>> usersPropertyValuesMap = new HashMap<>();
         for (String userName : users) {
             Map<String, String> propertyValuesMap = getUserPropertyValues(userName, propertyNames, profileName);
-            processAttributesAfterRetrieval(userName, propertyValuesMap, profileName);
+            processAttributesAfterRetrievalWithException(userName, propertyValuesMap, profileName);
             if (propertyValuesMap != null && !propertyValuesMap.isEmpty()) {
                 usersPropertyValuesMap.put(userName, propertyValuesMap);
             }
@@ -13212,7 +13325,7 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
             String errorMessage = String.format(ErrorMessages.ERROR_CODE_NON_EXISTING_USER.getMessage(), userID,
                     realmConfig.getUserStoreProperty(UserCoreConstants.RealmConfig.PROPERTY_DOMAIN_NAME));
             handleGetUserClaimValueFailureWithID(errorCode, errorMessage, userID, claim, profileName);
-            throw new UserStoreException(errorCode + " - " + errorMessage);
+            throw new UserStoreException(errorCode + " - " + errorMessage, errorCode);
         }
 
         Map<String, String> finalValues;
@@ -13313,7 +13426,7 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
                     realmConfig.getUserStoreProperty(UserCoreConstants.RealmConfig.PROPERTY_DOMAIN_NAME));
             String errorCode = ErrorMessages.ERROR_CODE_NON_EXISTING_USER.getCode();
             handleGetUserClaimValuesFailureWithID(errorCode, errorMessage, userID, claims, profileName);
-            throw new UserStoreException(errorCode + " - " + errorMessage);
+            throw new UserStoreException(errorCode + " - " + errorMessage, errorCode);
         }
 
         // check for null claim list
@@ -13393,7 +13506,7 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
                     realmConfig.getUserStoreProperty(UserCoreConstants.RealmConfig.PROPERTY_DOMAIN_NAME));
             String errorCode = ErrorMessages.ERROR_CODE_NON_EXISTING_USER.getCode();
             handleGetUserClaimValuesFailureWithID(errorCode, errorMessage, userID, null, profileName);
-            throw new UserStoreException(errorCode + " - " + errorMessage);
+            throw new UserStoreException(errorCode + " - " + errorMessage, errorCode);
         }
 
         // If unique id feature is not enabled, we have to call the legacy methods.
@@ -13491,7 +13604,7 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
 
         String[] properties = propertySet.toArray(new String[0]);
         Map<String, String> userPropertyValues = this.getUserPropertyValuesWithID(userID, properties, profileName);
-        processAttributesAfterRetrievalWithID(userID, userPropertyValues, profileName);
+        processAttributesAfterRetrievalWithIDWithException(userID, userPropertyValues, profileName);
 
         List<String> getAgain = new ArrayList<>();
         Map<String, String> finalValues = new HashMap<>();
@@ -13575,6 +13688,8 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
 
         if (rolesAndGroups != null && rolesAndGroups.size() > 0) {
             finalValues.put(rolesAndGroupsClaim, getMultiValuedString(rolesAndGroups));
+        } else if (isEmptyRolesAndGroupsClaimsSkipped()) {
+            finalValues.remove(rolesAndGroupsClaim);
         }
 
         if (isGroupsVsRolesSeparationImprovementsEnabled(realmConfig)) {
@@ -13588,10 +13703,14 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
 
             if (roles != null && roles.size() > 0) {
                 finalValues.put(rolesClaim, getMultiValuedString(roles));
+            } else if (isEmptyRolesAndGroupsClaimsSkipped()) {
+                finalValues.remove(rolesClaim);
             }
 
             if (groups != null && groups.size() > 0) {
                 finalValues.put(groupsClaim, getMultiValuedString(groups));
+            } else if (isEmptyRolesAndGroupsClaimsSkipped()) {
+                finalValues.remove(groupsClaim);
             }
         }
         return finalValues;
@@ -14419,7 +14538,7 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
                     realmConfig.getUserStoreProperty(UserCoreConstants.RealmConfig.PROPERTY_DOMAIN_NAME));
             String errorCode = ErrorMessages.ERROR_CODE_NON_EXISTING_USER.getCode();
             handleDeleteUserFailureWithID(errorCode, errorMessage, userID);
-            throw new UserStoreException(errorCode + " - " + errorMessage);
+            throw new UserStoreException(errorCode + " - " + errorMessage, errorCode);
         }
 
         try {
@@ -14490,7 +14609,7 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
                     realmConfig.getUserStoreProperty(UserCoreConstants.RealmConfig.PROPERTY_DOMAIN_NAME));
             String errorCode = ErrorMessages.ERROR_CODE_NON_EXISTING_USER.getCode();
             handleSetUserClaimValueFailureWithID(errorCode, errorMessage, userID, claimURI, claimValue, profileName);
-            throw new UserStoreException(errorCode + " - " + errorMessage);
+            throw new UserStoreException(errorCode + " - " + errorMessage, errorCode);
         }
 
         // #################### <Listeners> #####################################################
@@ -14589,7 +14708,7 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
                     realmConfig.getUserStoreProperty(UserCoreConstants.RealmConfig.PROPERTY_DOMAIN_NAME));
             String errorCode = ErrorMessages.ERROR_CODE_NON_EXISTING_USER.getCode();
             handleSetUserClaimValuesFailureWithID(errorCode, errorMessage, userID, claims, profileName);
-            throw new UserStoreException(errorCode + " - " + errorMessage);
+            throw new UserStoreException(errorCode + " - " + errorMessage, errorCode);
         }
         if (claims == null) {
             claims = new HashMap<>();
@@ -14708,7 +14827,7 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
                     realmConfig.getUserStoreProperty(UserCoreConstants.RealmConfig.PROPERTY_DOMAIN_NAME));
             String errorCode = ErrorMessages.ERROR_CODE_NON_EXISTING_USER.getCode();
             handleSetUserClaimValuesFailureWithID(errorCode, errorMessage, userID, claims, profileName);
-            throw new UserStoreException(errorCode + " - " + errorMessage);
+            throw new UserStoreException(errorCode + " - " + errorMessage, errorCode);
         }
 
         // #################### <Pre Listeners> #####################################################
@@ -14924,7 +15043,7 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
                         realmConfig.getUserStoreProperty(UserCoreConstants.RealmConfig.PROPERTY_DOMAIN_NAME));
                 String errorCode = ErrorMessages.ERROR_CODE_NON_EXISTING_USER.getCode();
                 handleUpdateCredentialByAdminFailureWithID(errorCode, errorMessage, userID, newCredential);
-                throw new UserStoreException(errorCode + "-" + errorMessage);
+                throw new UserStoreException(errorCode + "-" + errorMessage, errorCode);
             }
 
             try {
@@ -15018,7 +15137,7 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
                     realmConfig.getUserStoreProperty(UserCoreConstants.RealmConfig.PROPERTY_DOMAIN_NAME));
             String errorCode = ErrorMessages.ERROR_CODE_NON_EXISTING_USER.getCode();
             handleDeleteUserClaimValueFailureWithID(errorCode, errorMessage, userID, claimURI, profileName);
-            throw new UserStoreException(errorCode + " - " + errorMessage);
+            throw new UserStoreException(errorCode + " - " + errorMessage, errorCode);
         }
 
         // #################### <Listeners> #####################################################
@@ -15118,7 +15237,7 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
                     realmConfig.getUserStoreProperty(UserCoreConstants.RealmConfig.PROPERTY_DOMAIN_NAME));
             String errorCode = ErrorMessages.ERROR_CODE_NON_EXISTING_USER.getCode();
             handleDeleteUserClaimValuesFailureWithID(errorCode, errorMessage, userID, claims, profileName);
-            throw new UserStoreException(errorCode + " - " + errorMessage);
+            throw new UserStoreException(errorCode + " - " + errorMessage, errorCode);
         }
 
         if (claims == null) {
@@ -17932,7 +18051,7 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
         Map<String, Map<String, String>> usersPropertyValuesMap = new HashMap<>();
         for (String userID : userIDs) {
             Map<String, String> propertyValuesMap = getUserPropertyValuesWithID(userID, propertyNames, profileName);
-            processAttributesAfterRetrievalWithID(userID, propertyValuesMap, profileName);
+            processAttributesAfterRetrievalWithIDWithException(userID, propertyValuesMap, profileName);
             if (propertyValuesMap != null && !propertyValuesMap.isEmpty()) {
                 usersPropertyValuesMap.put(userID, propertyValuesMap);
             }
@@ -19397,7 +19516,7 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
         String errorMessage = String.format(ErrorMessages.ERROR_CODE_NON_EXISTING_USER.getMessage(), userName,
                 realmConfig.getUserStoreProperty(UserCoreConstants.RealmConfig.PROPERTY_DOMAIN_NAME));
         handleGetUserClaimValueFailure(errorCode, errorMessage, userName, claim, profileName);
-        throw new UserStoreException(errorCode + " - " + errorMessage);
+        throw new UserStoreException(errorCode + " - " + errorMessage, errorCode);
     }
 
     private boolean isNotARoleClaim(String claim) {
@@ -20305,5 +20424,17 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
             addToUserNameCacheOnRead(user.getUserID(), user.getUsername(), user.getUserStoreDomain());
         }
         return userList;
+    }
+
+    /**
+     * Checks whether the roles and groups claims should be excluded from the user claims when the user is not
+     * assigned to any role or group. When disabled, any previously resolved value for those claims is retained.
+     *
+     * @return True if empty roles and groups claims should be excluded from the user claims.
+     */
+    private boolean isEmptyRolesAndGroupsClaimsSkipped() {
+
+        return Boolean.parseBoolean(ServerConfiguration.getInstance()
+                .getFirstProperty(ServerConstants.SKIP_GROUP_ROLES_FROM_USER_CLAIMS));
     }
 }

@@ -51,6 +51,7 @@ public class UserCoreConstants {
 
     public static final String SYSTEM_RESOURCE = "System";
     public static final String MSSQL_TYPE = "mssql";
+    public static final String ORACLE_TYPE = "oracle";
     public static final String MYSQL_TYPE = "mysql";
     public static final String MARIADB_TYPE = "mariadb";
     public static final String OPENEDGE_TYPE = "openedge";
@@ -125,6 +126,8 @@ public class UserCoreConstants {
     // Server level config introduced for backward compatibility with the CircuitBreaker.
     public static final String PROP_ENABLE_CIRCUIT_BREAKER_FOR_USERSTORE =
             "UserStore.enableCircuitBreakerForUserStores";
+    // Server level switch for the paged role listing of the LDAP and Active Directory user stores.
+    public static final String PROP_ENABLE_PAGINATED_GROUP_LISTING = "UserStore.enablePaginatedGroupListing";
 
     public static final class RealmConfig {
         public static final String LOCAL_NAME_USER_MANAGER = "UserManager";
@@ -307,6 +310,7 @@ public class UserCoreConstants {
         public static final String USER_IS_LOCKED = "17003";
         public static final String USER_DELETION_WORKFLOW_CREATED = "17004";
         public static final String USER_CLAIMS_UPDATE_WORKFLOW_CREATED = "17005";
+        public static final String UPDATE_GROUP_USERS_WORKFLOW_CREATED = "17006";
 
     }
 }

@@ -64,6 +64,35 @@ public class JDBCRealmUtil {
             properties.put(JDBCRealmConstants.GET_ROLE_LIST, JDBCRealmConstants.GET_ROLE_LIST_SQL);
         }
 
+        if (!properties.containsKey(JDBCRealmConstants.GET_ROLE_FILTER_PAGINATED)) {
+            properties.put(JDBCRealmConstants.GET_ROLE_FILTER_PAGINATED,
+                    JDBCRealmConstants.GET_ROLE_FILTER_PAGINATED_SQL);
+        }
+        if (!properties.containsKey(JDBCRealmConstants.GET_ROLE_FILTER_PAGINATED_H2)) {
+            properties.put(JDBCRealmConstants.GET_ROLE_FILTER_PAGINATED_H2,
+                    JDBCRealmConstants.GET_ROLE_FILTER_PAGINATED_SQL_H2);
+        }
+        if (!properties.containsKey(JDBCRealmConstants.GET_ROLE_FILTER_PAGINATED_MSSQL)) {
+            properties.put(JDBCRealmConstants.GET_ROLE_FILTER_PAGINATED_MSSQL,
+                    JDBCRealmConstants.GET_ROLE_FILTER_PAGINATED_SQL_MSSQL);
+        }
+        if (!properties.containsKey(JDBCRealmConstants.GET_ROLE_FILTER_PAGINATED_DB2)) {
+            properties.put(JDBCRealmConstants.GET_ROLE_FILTER_PAGINATED_DB2,
+                    JDBCRealmConstants.GET_ROLE_FILTER_PAGINATED_SQL_DB2);
+        }
+        if (!properties.containsKey(JDBCRealmConstants.GET_ROLE_FILTER_PAGINATED_ORACLE)) {
+            properties.put(JDBCRealmConstants.GET_ROLE_FILTER_PAGINATED_ORACLE,
+                    JDBCRealmConstants.GET_ROLE_FILTER_PAGINATED_SQL_ORACLE);
+        }
+        if (!properties.containsKey(JDBCRealmConstants.GET_ROLE_FILTER_PAGINATED_COUNT)) {
+            properties.put(JDBCRealmConstants.GET_ROLE_FILTER_PAGINATED_COUNT,
+                    JDBCRealmConstants.GET_ROLE_FILTER_PAGINATED_COUNT_SQL);
+        }
+        if (!properties.containsKey(JDBCRealmConstants.GET_ROLE_FILTER_PAGINATED_COUNT_H2)) {
+            properties.put(JDBCRealmConstants.GET_ROLE_FILTER_PAGINATED_COUNT_H2,
+                    JDBCRealmConstants.GET_ROLE_FILTER_PAGINATED_COUNT_SQL_H2);
+        }
+
         if (!properties.containsKey(JDBCRealmConstants.GET_ROLE_LIST_H2)) {
             properties.put(JDBCRealmConstants.GET_ROLE_LIST_H2, JDBCRealmConstants.GET_ROLE_LIST_SQL_H2);
         }
@@ -150,6 +179,10 @@ public class JDBCRealmUtil {
         if (!properties.containsKey(JDBCRealmConstants.GET_USER_FILTER_PAGINATED_ORACLE)) {
             properties.put(JDBCRealmConstants.GET_USER_FILTER_PAGINATED_ORACLE,
                     JDBCRealmConstants.GET_USER_FILTER_PAGINATED_SQL_ORACLE);
+        }
+        if (!properties.containsKey(JDBCRealmConstants.GET_USER_FILTER_PAGINATED_WITH_ID_ORACLE)) {
+            properties.put(JDBCRealmConstants.GET_USER_FILTER_PAGINATED_WITH_ID_ORACLE,
+                    JDBCRealmConstants.GET_USER_FILTER_PAGINATED_WITH_USER_ID_SQL_ORACLE);
         }
         if (!properties.containsKey(JDBCRealmConstants.GET_USER_FILTER_PAGINATED_MSSQL)) {
             properties.put(JDBCRealmConstants.GET_USER_FILTER_PAGINATED_MSSQL,
@@ -712,6 +745,10 @@ public class JDBCRealmUtil {
         if (!properties.containsKey(JDBCCaseInsensitiveConstants.GET_USER_FILTER_CASE_INSENSITIVE_PAGINATED_ORACLE)) {
             properties.put(JDBCCaseInsensitiveConstants.GET_USER_FILTER_CASE_INSENSITIVE_PAGINATED_ORACLE,
                     JDBCCaseInsensitiveConstants.GET_USER_FILTER_CASE_INSENSITIVE_PAGINATED_SQL_ORACLE);
+        }
+        if (!properties.containsKey(JDBCCaseInsensitiveConstants.GET_USER_FILTER_WITH_ID_CASE_INSENSITIVE_PAGINATED_ORACLE)) {
+            properties.put(JDBCCaseInsensitiveConstants.GET_USER_FILTER_WITH_ID_CASE_INSENSITIVE_PAGINATED_ORACLE,
+                    JDBCCaseInsensitiveConstants.GET_USER_FILTER_CASE_INSENSITIVE_PAGINATED_WITH_ID_SQL_ORACLE);
         }
         if (!properties.containsKey(JDBCCaseInsensitiveConstants.GET_USER_FILTER_CASE_INSENSITIVE_PAGINATED_COUNT)) {
             properties.put(JDBCCaseInsensitiveConstants.GET_USER_FILTER_CASE_INSENSITIVE_PAGINATED_COUNT,

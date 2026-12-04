@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2019-2025, WSO2 LLC. (http://www.wso2.com).
+ * Copyright (c) 2019-2026, WSO2 LLC. (http://www.wso2.com).
  *
  * WSO2 LLC. licenses this file to you under the Apache License,
  * Version 2.0 (the "License"); you may not use this file except
@@ -2860,6 +2860,17 @@ public class UniqueIDJDBCUserStoreManager extends JDBCUserStoreManager {
     protected Map<String, Map<String, String>> getUsersPropertyValuesWithID(List<String> users, String[] propertyNames,
             String profileName) throws UserStoreException {
 
+        Map<String, Map<String, String>> usersPropertyValuesMap = new HashMap<>();
+        for (List<String> usersBatch : DatabaseUtil.getBatchesForInClause(users, getDatabaseType())) {
+            usersPropertyValuesMap.putAll(getUsersPropertyValuesForBatchWithID(usersBatch, propertyNames,
+                    profileName));
+        }
+        return usersPropertyValuesMap;
+    }
+
+    private Map<String, Map<String, String>> getUsersPropertyValuesForBatchWithID(List<String> users,
+            String[] propertyNames, String profileName) throws UserStoreException {
+
         Connection dbConnection = null;
         String sqlStmt;
         PreparedStatement prepStmt = null;
@@ -2948,6 +2959,16 @@ public class UniqueIDJDBCUserStoreManager extends JDBCUserStoreManager {
         if (log.isDebugEnabled()) {
             log.debug("Getting roles of users: " + userIDs);
         }
+
+        Map<String, List<String>> rolesListOfUsersMap = new HashMap<>();
+        for (List<String> userIDsBatch : DatabaseUtil.getBatchesForInClause(userIDs, getDatabaseType())) {
+            rolesListOfUsersMap.putAll(doGetExternalRoleListOfUsersForBatchWithID(userIDsBatch));
+        }
+        return rolesListOfUsersMap;
+    }
+
+    private Map<String, List<String>> doGetExternalRoleListOfUsersForBatchWithID(List<String> userIDs)
+            throws UserStoreException {
 
         String sqlStmt;
         Map<String, List<String>> rolesListOfUsersMap = new HashMap<>();
@@ -3250,6 +3271,10 @@ public class UniqueIDJDBCUserStoreManager extends JDBCUserStoreManager {
     private void updateProperties(Connection dbConnection, String userID, Map<String, String> properties,
                                   String profileName) throws UserStoreException {
 
+        if (properties == null || properties.isEmpty()) {
+            return;
+        }
+
         String type;
         try {
             type = DatabaseCreator.getDatabaseType(dbConnection);
@@ -3298,10 +3323,12 @@ public class UniqueIDJDBCUserStoreManager extends JDBCUserStoreManager {
                 }
             }
 
-            // Select and update lock the rows to be updated in a particular order before the actual update operation to
-            // prevent the deadlock scenario in issue https://github.com/wso2-enterprise/asgardeo-product/issues/21031.
-            // Currently, this issue is only reproduced in SQL Server.
-            if (isMSSQLDB(dbConnection)) {
+            /*
+             Lock all the user's attribute rows in one statement before writing any of them. Otherwise concurrent
+             batch updates of the same user can each hold a lock the other one still needs, and deadlock. The lock
+             hint is SQL Server syntax, and only SQL Server has been observed to deadlock here.
+            */
+            if (MSSQL.equalsIgnoreCase(type)) {
                 selectRowsForUpdate(dbConnection, userID);
             }
             int[] counts = prepStmt.executeBatch();
@@ -4649,8 +4676,9 @@ public class UniqueIDJDBCUserStoreManager extends JDBCUserStoreManager {
             String roleUserJoinClause =  isGroupFilteringWithNEOperator ? RIGHT_JOIN : INNER_JOIN;
 
             if (DB2.equals(dbType)) {
-                sqlStatement = new StringBuilder("SELECT U.UM_USER_ID, U.UM_USER_NAME FROM (SELECT "
-                        + "ROW_NUMBER() OVER (ORDER BY UM_USER_NAME) AS rn, p.*  FROM (SELECT DISTINCT UM_USER_NAME  "
+                sqlStatement = new StringBuilder("SELECT UM_USER_ID, UM_USER_NAME FROM (SELECT "
+                        + "ROW_NUMBER() OVER (ORDER BY UM_USER_NAME) AS rn, UM_USER_ID, UM_USER_NAME "
+                        + "FROM (SELECT DISTINCT U.UM_USER_ID, U.UM_USER_NAME "
                         + "FROM UM_ROLE R INNER JOIN UM_USER_ROLE UR ON R.UM_ID = UR.UM_ROLE_ID"
                         + roleUserJoinClause + "UM_USER U "
                         + "ON UR.UM_USER_ID =U.UM_ID INNER JOIN UM_USER_ATTRIBUTE UA ON U.UM_ID = UA.UM_USER_ID");
@@ -4690,8 +4718,9 @@ public class UniqueIDJDBCUserStoreManager extends JDBCUserStoreManager {
 
             if (DB2.equals(dbType)) {
                 sqlStatement = new StringBuilder(
-                        "SELECT U.UM_USER_ID, U.UM_USER_NAME FROM (SELECT ROW_NUMBER() OVER (ORDER BY "
-                                + "UM_USER_NAME) AS rn, p.*  FROM (SELECT DISTINCT UM_USER_NAME  FROM UM_ROLE R INNER"
+                        "SELECT UM_USER_ID, UM_USER_NAME FROM (SELECT ROW_NUMBER() OVER (ORDER BY "
+                                + "UM_USER_NAME) AS rn, UM_USER_ID, UM_USER_NAME FROM (SELECT DISTINCT "
+                                + "U.UM_USER_ID, U.UM_USER_NAME FROM UM_ROLE R INNER"
                                 + " JOIN UM_USER_ROLE UR ON R.UM_ID = UR.UM_ROLE_ID" + roleUserJoinClause
                                 + "UM_USER U ON UR.UM_USER_ID = U.UM_ID ");
             } else if (H2.equals(dbType)) {

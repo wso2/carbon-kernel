@@ -10,7 +10,7 @@
     <groupId>org.wso2.carbon</groupId>
     <artifactId>carbon-parent</artifactId>
     <packaging>pom</packaging>
-    <version>4.12.33-SNAPSHOT</version>
+    <version>4.12.69-SNAPSHOT</version>
     <name>WSO2 Carbon - Parent Pom</name>
     <description>WSO2 Carbon Kernel Parent Pom</description>
     <url>http://wso2.org</url>
@@ -306,7 +306,7 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 
         <!-- Carbon Kernel Related Versions-->
-        <carbon.kernel.version>4.12.33-SNAPSHOT</carbon.kernel.version>
+        <carbon.kernel.version>4.12.69-SNAPSHOT</carbon.kernel.version>
         <carbon.kernel.exp.pkg.version>${carbon.kernel.version}</carbon.kernel.exp.pkg.version>
         <carbon.kernel.imp.pkg.version>[${carbon.kernel.version}, 5.0.0)</carbon.kernel.imp.pkg.version>
 
@@ -474,9 +474,10 @@
 
         <orbit.version.hsqldb>1.8.0.7wso2v1</orbit.version.hsqldb>
         <orbit.version.commons.beanutils>1.8.0.wso2v1</orbit.version.commons.beanutils>
-        <orbit.version.poi>5.4.1.wso2v2</orbit.version.poi>
-        <orbit.version.poi.scratchpad>5.4.1.wso2v2</orbit.version.poi.scratchpad>
-        <orbit.version.poi.ooxml>5.4.1.wso2v2</orbit.version.poi.ooxml>
+        <orbit.version.poi>5.5.1.wso2v2</orbit.version.poi>
+        <orbit.version.poi.scratchpad>5.5.1.wso2v2</orbit.version.poi.scratchpad>
+        <orbit.version.poi.ooxml>5.5.1.wso2v2</orbit.version.poi.ooxml>
+        <orbit.version.common.collections4>4.4.wso2v1</orbit.version.common.collections4>
         <orbit.version.commons.lang>2.6.0.wso2v1</orbit.version.commons.lang>
         <orbit.version.commons.collection>3.2.2.wso2v1</orbit.version.commons.collection>
         <orbit.version.commons.io>2.17.0.wso2v1</orbit.version.commons.io>
@@ -488,7 +489,7 @@
         <version.synapse>2.1.0-wso2v5</version.synapse>
         <version.lucene.core>2.3.2</version.lucene.core>
 
-        <version.tomcat>9.0.113</version.tomcat>
+        <version.tomcat>9.0.123</version.tomcat>
         <orbit.version.tomcat>${version.tomcat}.wso2v1</orbit.version.tomcat>
         <orbit.version.tomcat.servlet.api>${version.tomcat}.wso2v1</orbit.version.tomcat.servlet.api>
         <orbit.version.tomcat.jsp.api>${version.tomcat}.wso2v1</orbit.version.tomcat.jsp.api>
@@ -497,14 +498,14 @@
 
         <version.eclipse.ecj>3.28.0</version.eclipse.ecj>
 
-        <orbit.version.hazelcast>5.3.6.wso2v1</orbit.version.hazelcast>
+        <orbit.version.hazelcast>5.7.0.wso2v2</orbit.version.hazelcast>
         <version.apacheds.shared.ldap>0.9.18</version.apacheds.shared.ldap>
 
         <!-- hibernate -->
         <hibernate.orbit.version>3.2.5.ga-wso2v1</hibernate.orbit.version>
 
         <!-- bouncycastle -->
-        <bouncycastle.version>1.84.0.wso2v1</bouncycastle.version>
+        <bouncycastle.version>1.86.0.wso2v1</bouncycastle.version>
         <imp.pkg.version.bcp>[1.0.0, 2.0.0)</imp.pkg.version.bcp>
 
         <!--BPS specific-->
@@ -521,8 +522,8 @@
         <version.commons.logging>1.2</version.commons.logging>
 
         <!--PAX Logging related dependency versions-->
-        <pax.logging.api.version>2.2.9-wso2v2</pax.logging.api.version>
-        <pax.logging.log4j2.version>2.2.9-wso2v2</pax.logging.log4j2.version>
+        <pax.logging.api.version>2.2.9-wso2v4</pax.logging.api.version>
+        <pax.logging.log4j2.version>2.2.9-wso2v4</pax.logging.log4j2.version>
 
         <!--<version.opensaml2>2.4.1.wso2v1</version.opensaml2>-->
 
@@ -533,7 +534,8 @@
         <version.xml-resolver>1.2</version.xml-resolver>
         <version.XmlSchema>1.4.7.wso2v6</version.XmlSchema>
         <orbit.version.xmlschema>1.4.7.wso2v6</orbit.version.xmlschema>
-        <version.commons.codec>1.16.0.wso2v1</version.commons.codec>
+        <version.commons.codec>1.23.0.wso2v1</version.commons.codec>
+        <version.apache.commons.codec>1.23.0</version.apache.commons.codec>
         <version.backport.util.concurrent>3.1.0.wso2v1</version.backport.util.concurrent>
         <version.commons.fileupload>1.6.0.wso2v1</version.commons.fileupload>
         <version.ehcache>1.5.0.wso2v2</version.ehcache>
@@ -544,8 +546,8 @@
         <orbit.version.commons.httpclient>3.1.0.wso2v6</orbit.version.commons.httpclient>
         <orbit.version.commons.pool>1.5.6.wso2v1</orbit.version.commons.pool>
 
-        <orbit.version.httpcore5>5.3.1.wso2v1</orbit.version.httpcore5>
-        <orbit.version.httpclient5>5.4.1.wso2v1</orbit.version.httpclient5>
+        <orbit.version.httpcore5>5.4.3.wso2v1</orbit.version.httpcore5>
+        <orbit.version.httpclient5>5.6.3.wso2v1</orbit.version.httpclient5>
 
         <orbit.version.encoder>1.2.0.wso2v1</orbit.version.encoder>
 
@@ -554,8 +556,8 @@
         <version.drools>5.1.1</version.drools>
         <version.jsr94>1.1</version.jsr94>
 
-        <version.log4j.core>2.25.4</version.log4j.core>
-        <version.log4j.jul>2.25.4</version.log4j.jul>
+        <version.log4j.core>2.25.5</version.log4j.core>
+        <version.log4j.jul>2.25.5</version.log4j.jul>
         <version.commons.logging>1.2</version.commons.logging>
         <version.xmlunit>1.1</version.xmlunit>
         <version.jaxen>1.1.1</version.jaxen>
@@ -605,7 +607,7 @@
         <carbon.base.version.range>[1.0.0, 4.7.0)</carbon.base.version.range>
         <opentelemetry.all.version>1.34.1.wso2v1</opentelemetry.all.version>
         <opentelemetry.all.version.range>[1.34.1, 1.35.0)</opentelemetry.all.version.range>
-        <netty.version>4.1.115.wso2v2</netty.version>
+        <netty.version>4.1.139.wso2v1</netty.version>
 
         <!-- Test integration -->
         <slf4j.version>2.0.13</slf4j.version>
@@ -643,15 +645,16 @@
         <version.hubspot.immutables>1.11.2</version.hubspot.immutables>
         <version.cava-toml>0.5.0</version.cava-toml>
         <version.checkstyle>7.8.2</version.checkstyle>
-        <version.jackson>2.16.1</version.jackson>
-        <version.jackson.databind>2.16.1</version.jackson.databind>
-        <version.jackson.dataformat>2.16.1</version.jackson.dataformat>
-        <version.jackson.datatype>2.16.1</version.jackson.datatype>
+        <version.jackson>2.22.4</version.jackson>
+        <version.jackson.annotations>2.22</version.jackson.annotations>
+        <version.jackson.databind>2.22.4</version.jackson.databind>
+        <version.jackson.dataformat>2.22.4</version.jackson.dataformat>
+        <version.jackson.datatype>2.22.4</version.jackson.datatype>
         <version.jsoup>1.15.3</version.jsoup>
         <!--Please make sure to update the Guava and Guava FailureAccess versions in the carbon-registry repository as
         well.-->
-        <version.guava>33.0.0-jre</version.guava>
-        <google.guava.failureaccess.version>1.0.2</google.guava.failureaccess.version>
+        <version.guava>33.7.2-jre</version.guava>
+        <google.guava.failureaccess.version>1.0.3</google.guava.failureaccess.version>
         <version.ciphertool>1.1.0</version.ciphertool>
         <xml.unit.verions>2.6.2</xml.unit.verions>
         <version.org.apache.felix.scr.ds-annotations>1.2.10</version.org.apache.felix.scr.ds-annotations>
@@ -1167,6 +1170,11 @@
                 <version>${version.commons.codec}</version>
             </dependency>
             <dependency>
+                <groupId>commons-codec</groupId>
+                <artifactId>commons-codec</artifactId>
+                <version>${version.apache.commons.codec}</version>
+            </dependency>
+            <dependency>
                 <groupId>backport-util-concurrent.wso2</groupId>
                 <artifactId>backport-util-concurrent</artifactId>
                 <version>${version.backport.util.concurrent}</version>
@@ -1245,6 +1253,11 @@
                 <groupId>org.wso2.orbit.org.apache.poi</groupId>
                 <artifactId>poi-ooxml</artifactId>
                 <version>${orbit.version.poi.ooxml}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.wso2.orbit.org.apache.commons</groupId>
+                <artifactId>commons-collections4</artifactId>
+                <version>${orbit.version.common.collections4}</version>
             </dependency>
             <dependency>
                 <groupId>junit</groupId>
@@ -1853,7 +1866,7 @@
             <dependency>
                 <groupId>com.fasterxml.jackson.core</groupId>
                 <artifactId>jackson-annotations</artifactId>
-                <version>${version.jackson}</version>
+                <version>${version.jackson.annotations}</version>
             </dependency>
             <dependency>
                 <groupId>com.fasterxml.jackson.dataformat</groupId>
