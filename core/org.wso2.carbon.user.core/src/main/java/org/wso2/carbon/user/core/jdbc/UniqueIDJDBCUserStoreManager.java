@@ -3304,46 +3304,45 @@ public class UniqueIDJDBCUserStoreManager extends JDBCUserStoreManager {
                 dbConnection = getDBConnection();
             }
             boolean useNString = shouldUseNString(dbConnection);
-            prepStmt = dbConnection.prepareStatement(sqlStmt);
-
-            for (Map.Entry<String, String> entry : properties.entrySet()) {
-                String propertyName = entry.getKey();
-                String propertyValue = entry.getValue();
-                if (sqlStmt.contains(UserCoreConstants.UM_TENANT_COLUMN)) {
-                    if (UserCoreConstants.OPENEDGE_TYPE.equals(type)) {
-                        batchUpdateStringValuesToDatabase(useNString, prepStmt, 1, propertyName, propertyValue, profileName,
-                                tenantId, userID, tenantId);
-                    } else {
-                        batchUpdateStringValuesToDatabase(useNString, prepStmt, 0, propertyValue, propertyName, profileName,
-                                userID, tenantId, tenantId);
-                    }
-                } else {
-                    batchUpdateStringValuesToDatabase(useNString, prepStmt, 0, propertyValue, userID, propertyName,
-                            profileName);
-                }
-            }
+            Map<String, String> propertiesToUpdate = properties;
 
             /*
              Lock all the user's attribute rows in one statement before writing any of them. Otherwise concurrent
              batch updates of the same user can each hold a lock the other one still needs, and deadlock. The lock
              hint is SQL Server syntax, and only SQL Server has been observed to deadlock here.
+             The locked rows are then updated by their primary key. Finding them again by attribute name, profile and
+             user makes the cost of the update depend on the index the optimiser picks, and a plan that seeks by
+             attribute name reads the rows of every user in the tenant. A customised update statement is still used.
             */
             if (MSSQL.equalsIgnoreCase(type)) {
-                selectRowsForUpdate(dbConnection, userID);
+                Map<String, List<Integer>> rowIDsOfProperties = selectRowsForUpdate(dbConnection, userID,
+                        profileName);
+                if (JDBCRealmConstants.UPDATE_USER_PROPERTY_WITH_ID_OPTIMIZED_SQL.equals(sqlStmt)) {
+                    propertiesToUpdate = updatePropertiesByRowID(dbConnection, useNString, properties,
+                            rowIDsOfProperties);
+                }
             }
-            int[] counts = prepStmt.executeBatch();
-            if (log.isDebugEnabled()) {
-                int totalUpdated = 0;
-                if (counts != null) {
-                    for (int i : counts) {
-                        totalUpdated += i;
+
+            if (!propertiesToUpdate.isEmpty()) {
+                prepStmt = dbConnection.prepareStatement(sqlStmt);
+                for (Map.Entry<String, String> entry : propertiesToUpdate.entrySet()) {
+                    String propertyName = entry.getKey();
+                    String propertyValue = entry.getValue();
+                    if (sqlStmt.contains(UserCoreConstants.UM_TENANT_COLUMN)) {
+                        if (UserCoreConstants.OPENEDGE_TYPE.equals(type)) {
+                            batchUpdateStringValuesToDatabase(useNString, prepStmt, 1, propertyName, propertyValue,
+                                    profileName, tenantId, userID, tenantId);
+                        } else {
+                            batchUpdateStringValuesToDatabase(useNString, prepStmt, 0, propertyValue, propertyName,
+                                    profileName, userID, tenantId, tenantId);
+                        }
+                    } else {
+                        batchUpdateStringValuesToDatabase(useNString, prepStmt, 0, propertyValue, userID,
+                                propertyName, profileName);
                     }
                 }
-
-                if (totalUpdated == 0) {
-                    log.debug("No rows were updated");
-                }
-                log.debug("Executed query is " + sqlStmt + " and number of updated rows :: " + totalUpdated);
+                int[] counts = prepStmt.executeBatch();
+                logUpdatedRowCount(sqlStmt, counts);
             }
 
             if (localConnection) {
@@ -5075,20 +5074,89 @@ public class UniqueIDJDBCUserStoreManager extends JDBCUserStoreManager {
     }
 
     /**
-     * Select and update lock the user attribute rows before the update operation.
+     * Update the properties whose attribute rows are known, by the row ID, as a batch.
+     *
+     * @param dbConnection       Database connection.
+     * @param useNString         Whether the attribute value is bound as a national character string.
+     * @param properties         Properties to update.
+     * @param rowIDsOfProperties Row IDs of the user's attributes in the profile, by attribute name.
+     * @return The properties that have no known row, which still have to be updated by the attribute name.
+     * @throws SQLException       If an error occurred while executing the statement.
+     * @throws UserStoreException If an error occurred while binding the values.
+     */
+    private Map<String, String> updatePropertiesByRowID(Connection dbConnection, boolean useNString,
+                                                        Map<String, String> properties,
+                                                        Map<String, List<Integer>> rowIDsOfProperties)
+            throws SQLException, UserStoreException {
+
+        Map<String, String> propertiesWithoutRowID = new HashMap<>();
+        String sqlStmt = realmConfig.getUserStoreProperty(JDBCRealmConstants.UPDATE_USER_PROPERTY_BY_ROW_ID);
+        try (PreparedStatement prepStmt = dbConnection.prepareStatement(sqlStmt)) {
+            boolean hasBatch = false;
+            for (Map.Entry<String, String> entry : properties.entrySet()) {
+                List<Integer> rowIDs = rowIDsOfProperties.get(entry.getKey());
+                if (rowIDs == null) {
+                    propertiesWithoutRowID.put(entry.getKey(), entry.getValue());
+                    continue;
+                }
+                for (Integer rowID : rowIDs) {
+                    batchUpdateStringValuesToDatabase(useNString, prepStmt, 0, entry.getValue(), rowID, tenantId);
+                    hasBatch = true;
+                }
+            }
+            if (hasBatch) {
+                int[] counts = prepStmt.executeBatch();
+                logUpdatedRowCount(sqlStmt, counts);
+            }
+        }
+        return propertiesWithoutRowID;
+    }
+
+    private void logUpdatedRowCount(String sqlStmt, int[] counts) {
+
+        if (log.isDebugEnabled()) {
+            int totalUpdated = 0;
+            if (counts != null) {
+                for (int i : counts) {
+                    totalUpdated += i;
+                }
+            }
+
+            if (totalUpdated == 0) {
+                log.debug("No rows were updated");
+            }
+            log.debug("Executed query is " + sqlStmt + " and number of updated rows :: " + totalUpdated);
+        }
+    }
+
+    /**
+     * Select and update lock all the attribute rows of the user before the update operation.
      *
      * @param dbConnection Database connection.
      * @param userID       User id of the user.
+     * @param profileName  Profile of the attributes to update.
+     * @return Row IDs of the user's attributes in the profile, by attribute name.
      * @throws UserStoreException If an error occurred while executing statement.
      */
-    private void selectRowsForUpdate(Connection dbConnection, String userID) throws UserStoreException {
+    private Map<String, List<Integer>> selectRowsForUpdate(Connection dbConnection, String userID, String profileName)
+            throws UserStoreException {
 
-        String sqlStmt = realmConfig.getUserStoreProperty(JDBCRealmConstants.SELECT_USER_PROPERTIES_WITH_ID_OPTIMIZED);
+        Map<String, List<Integer>> rowIDsOfProperties = new HashMap<>();
+        String sqlStmt = realmConfig.getUserStoreProperty(
+                JDBCRealmConstants.SELECT_USER_PROPERTY_ROWS_FOR_UPDATE_WITH_ID);
         try (PreparedStatement prepStmt = dbConnection.prepareStatement(sqlStmt)) {
             prepStmt.setString(1, userID);
             prepStmt.setInt(2, tenantId);
             prepStmt.setInt(3, tenantId);
-            prepStmt.executeQuery();
+            try (ResultSet resultSet = prepStmt.executeQuery()) {
+                while (resultSet.next()) {
+                    if (StringUtils.equals(profileName, resultSet.getString(3))) {
+                        rowIDsOfProperties.computeIfAbsent(resultSet.getString(2), name -> new ArrayList<>())
+                                .add(resultSet.getInt(1));
+                    }
+                }
+            }
+            return rowIDsOfProperties;
         } catch (SQLException e) {
             String errorMessage = "Error while selecting rows for updating user attributes";
             if (log.isDebugEnabled()) {
