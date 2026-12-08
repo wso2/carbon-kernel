@@ -3365,7 +3365,8 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
             throw new UserStoreException("PasswordHashProcessor is not initialized.");
         }
 
-        if (!passwordHashProcessor.hasCustomValidator()) {
+        // A self-describing hash is verified with the algorithm it records, so the processor validates it.
+        if (!passwordHashProcessor.hasCustomValidator() && !passwordHashProcessor.isSelfDescribingHashEnabled()) {
             return storedPassword != null && storedPassword.equals(preparePassword(password, saltValue));
         }
 
