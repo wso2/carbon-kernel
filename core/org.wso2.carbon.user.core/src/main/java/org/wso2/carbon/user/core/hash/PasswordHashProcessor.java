@@ -37,6 +37,7 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.ENABLE_SELF_DESCRIBING_PASSWORD_HASH;
+import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.LEGACY_PASSWORD_HASH_DIGEST_FUNCTION;
 import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.PASSWORD_HASH_ALGORITHM_PROPERTIES;
 import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.PASSWORD_HASH_DIGEST_FUNCTION;
 import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.PASSWORD_HASH_METHOD_PLAIN_TEXT;
@@ -203,7 +204,12 @@ public class PasswordHashProcessor {
         }
         PasswordHash storedHash = PasswordHash.parse(hashedPassword);
         if (storedHash == null) {
-            return false;
+            // A value stored before the format is a hash of the legacy algorithm, or else the configured one.
+            String legacyDigest = hashConfigProperties.get(LEGACY_PASSWORD_HASH_DIGEST_FUNCTION);
+            if (StringUtils.isBlank(legacyDigest)) {
+                return validateHash(password, hashedPassword, saltValue);
+            }
+            storedHash = new PasswordHash(legacyDigest, hashedPassword, null);
         }
         return getProcessor(storedHash).validateHash(password, storedHash.getHash(), saltValue);
     }

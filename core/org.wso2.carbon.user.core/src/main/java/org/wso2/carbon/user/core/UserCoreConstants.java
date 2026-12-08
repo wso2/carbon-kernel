@@ -236,6 +236,8 @@ public class UserCoreConstants {
         public static final String PASSWORD_HASH_ALGORITHM_PROPERTIES = "Hash.Algorithm.Properties";
         // Store new password hashes together with the algorithm and parameters that produced them.
         public static final String ENABLE_SELF_DESCRIBING_PASSWORD_HASH = "EnableSelfDescribingPasswordHash";
+        // Algorithm of the password hashes stored before the self-describing format.
+        public static final String LEGACY_PASSWORD_HASH_DIGEST_FUNCTION = "LegacyPasswordDigest";
 
         public static final String PROPERTY_DOMAIN_NAME = "DomainName";
 
