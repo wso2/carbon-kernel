@@ -234,14 +234,32 @@ public class PasswordHashProcessor {
     }
 
     /**
+     * @param storedValue Value read from the user store.
+     * @return true if the value was not made with the configured algorithm and parameters.
+     */
+    public boolean isUpgradeRequired(String storedValue) {
+
+        PasswordHash storedHash = PasswordHash.parse(storedValue);
+        return storedHash == null || !isConfigured(storedHash);
+    }
+
+    /**
+     * @return true if the stored hash was made with the configured algorithm and parameters.
+     */
+    private boolean isConfigured(PasswordHash storedHash) {
+
+        PasswordHash configured = toPasswordHash(storedHash.getHash());
+        return StringUtils.equals(configured.getAlgorithm(), storedHash.getAlgorithm())
+                && configured.getProperties().equals(storedHash.getProperties());
+    }
+
+    /**
      * Returns this processor if the stored hash was made with the configured algorithm and parameters.
      * Otherwise, returns a processor built from the algorithm and parameters the stored hash records.
      */
     private PasswordHashProcessor getProcessor(PasswordHash storedHash) throws PasswordHashingException {
 
-        PasswordHash configured = toPasswordHash(storedHash.getHash());
-        if (StringUtils.equals(configured.getAlgorithm(), storedHash.getAlgorithm())
-                && configured.getProperties().equals(storedHash.getProperties())) {
+        if (isConfigured(storedHash)) {
             return this;
         }
         Map<String, String> recordedConfig = new HashMap<>();

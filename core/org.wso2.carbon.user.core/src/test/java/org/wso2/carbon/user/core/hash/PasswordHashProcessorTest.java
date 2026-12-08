@@ -176,6 +176,19 @@ public class PasswordHashProcessorTest {
         assertFalse(withLegacy.validatePassword("wrong", plainHash, SALT));
     }
 
+    @Test
+    public void testIsUpgradeRequired() throws Exception {
+
+        PasswordHashProcessor processor =
+                processor(IteratedHashProviderFactory.ALGORITHM, "{\"iterations\":\"3\"}", true);
+
+        assertFalse(processor.isUpgradeRequired(processor.hashPassword(PASSWORD, SALT)));
+        assertTrue(processor.isUpgradeRequired(processor("SHA-256", null, false).hashPassword(PASSWORD, SALT)));
+        assertTrue(processor.isUpgradeRequired(processor("SHA-256", null, true).hashPassword(PASSWORD, SALT)));
+        assertTrue(processor.isUpgradeRequired(processor(IteratedHashProviderFactory.ALGORITHM,
+                "{\"iterations\":\"5\"}", true).hashPassword(PASSWORD, SALT)));
+    }
+
     private static PasswordHashProcessor processor(String digest, String properties, boolean selfDescribing)
             throws Exception {
 
