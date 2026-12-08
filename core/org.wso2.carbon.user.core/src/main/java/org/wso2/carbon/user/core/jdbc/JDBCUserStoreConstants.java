@@ -723,6 +723,13 @@ public class JDBCUserStoreConstants {
                         "Properties With ID  Optimized SQL",
                 JDBCRealmConstants.SELECT_USER_PROPERTIES_WITH_ID_OPTIMIZED_SQL, "",
                 new Property[] { USER.getProperty(), SQL.getProperty(), FALSE.getProperty() });
+        setAdvancedProperty(JDBCRealmConstants.SELECT_USER_PROPERTY_ROWS_FOR_UPDATE_WITH_ID, "Select User " +
+                        "Property Rows For Update With ID SQL",
+                JDBCRealmConstants.SELECT_USER_PROPERTY_ROWS_FOR_UPDATE_WITH_ID_SQL, "",
+                new Property[] { USER.getProperty(), SQL.getProperty(), FALSE.getProperty() });
+        setAdvancedProperty(JDBCRealmConstants.UPDATE_USER_PROPERTY_BY_ROW_ID, "Update User Property By Row ID SQL",
+                JDBCRealmConstants.UPDATE_USER_PROPERTY_BY_ROW_ID_SQL, "",
+                new Property[] { USER.getProperty(), SQL.getProperty(), FALSE.getProperty() });
         setAdvancedProperty(JDBCCaseInsensitiveConstants.UPDATE_USER_PROPERTY_CASE_INSENSITIVE,
                 "Update User Property SQL With Case Insensitive Username",
                 JDBCCaseInsensitiveConstants.UPDATE_USER_PROPERTY_SQL_CASE_INSENSITIVE, "",

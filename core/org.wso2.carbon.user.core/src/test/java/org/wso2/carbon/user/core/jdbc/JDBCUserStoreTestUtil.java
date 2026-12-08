@@ -106,6 +106,24 @@ public class JDBCUserStoreTestUtil {
     public static AbstractUserStoreManager initUserStoreManager(String userMgtXml, String dbFolder,
                                                                 String dbScriptsHome) throws Exception {
 
+        return initUserStoreManager(userMgtXml, dbFolder, dbScriptsHome, InClauseLimitedDriver.class.getName());
+    }
+
+    /**
+     * Create an H2 database from the database scripts and a JDBC user store on it, connected through the given
+     * driver.
+     *
+     * @param userMgtXml    Realm configuration file.
+     * @param dbFolder      Folder of the database.
+     * @param dbScriptsHome Folder that contains the database scripts.
+     * @param driverName    Class name of the JDBC driver the user store connects with.
+     * @return User store manager.
+     * @throws Exception If the database cannot be created; thrown by {@link DatabaseCreator}.
+     */
+    public static AbstractUserStoreManager initUserStoreManager(String userMgtXml, String dbFolder,
+                                                                String dbScriptsHome, String driverName)
+            throws Exception {
+
         deleteDir(new File(dbFolder));
         String dbUrl = "jdbc:h2:./" + dbFolder + "/CARBON_TEST";
         BasicDataSource ds = new BasicDataSource();
@@ -126,7 +144,7 @@ public class JDBCUserStoreTestUtil {
         try (InputStream inStream = JDBCUserStoreTestUtil.class.getClassLoader().getResourceAsStream(userMgtXml)) {
             realmConfig = TestRealmConfigBuilder.buildRealmConfigWithJDBCConnectionUrl(inStream, dbUrl);
         }
-        realmConfig.getRealmProperties().put(JDBCRealmConstants.DRIVER_NAME, InClauseLimitedDriver.class.getName());
+        realmConfig.getRealmProperties().put(JDBCRealmConstants.DRIVER_NAME, driverName);
         UserRealm realm = new DefaultRealm();
         realm.init(realmConfig, ClaimTestUtil.getClaimTestData(), ClaimTestUtil.getProfileTestData(),
                 MultitenantConstants.SUPER_TENANT_ID);
