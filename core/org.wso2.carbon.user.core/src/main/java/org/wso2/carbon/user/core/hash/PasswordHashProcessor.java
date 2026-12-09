@@ -202,10 +202,11 @@ public class PasswordHashProcessor {
         if (hashedPassword == null) {
             return false;
         }
-        if (!isSelfDescribingHashEnabled()) {
+        // A self-describing hash is verified with the algorithm it records, even with the format turned off.
+        PasswordHash storedHash = PasswordHash.parse(hashedPassword);
+        if (storedHash == null && !isSelfDescribingHashEnabled()) {
             return validateHash(password, hashedPassword, saltValue);
         }
-        PasswordHash storedHash = PasswordHash.parse(hashedPassword);
         if (storedHash == null) {
             // A value stored before the format is a hash of the legacy algorithm, or else the configured one.
             String legacyDigest = hashConfigProperties.get(LEGACY_PASSWORD_HASH_DIGEST_FUNCTION);

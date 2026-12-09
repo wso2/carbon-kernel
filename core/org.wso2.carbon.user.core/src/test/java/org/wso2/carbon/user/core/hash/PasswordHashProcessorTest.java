@@ -147,6 +147,18 @@ public class PasswordHashProcessorTest {
     }
 
     @Test
+    public void testDisabledVerifiesSelfDescribingHash() throws Exception {
+
+        // Stored with the format on, then verified after it was turned off and the algorithm changed.
+        String stored = processor("SHA-256", null, true).hashPassword(PASSWORD, SALT);
+        PasswordHashProcessor disabled =
+                processor(IteratedHashProviderFactory.ALGORITHM, "{\"iterations\":\"3\"}", false);
+
+        assertTrue(disabled.validatePassword(PASSWORD, stored, SALT));
+        assertFalse(disabled.validatePassword("wrong", stored, SALT));
+    }
+
+    @Test
     public void testValueNotInFormatVerifiesWithCurrentConfig() throws Exception {
 
         // Stored while the format was off, then verified with the format on.
