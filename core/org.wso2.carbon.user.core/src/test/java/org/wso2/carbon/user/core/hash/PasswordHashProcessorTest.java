@@ -43,6 +43,7 @@ import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.ENABLE_SEL
 import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.LEGACY_PASSWORD_HASH_DIGEST_FUNCTION;
 import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.PASSWORD_HASH_ALGORITHM_PROPERTIES;
 import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.PASSWORD_HASH_DIGEST_FUNCTION;
+import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.PASSWORD_HASH_METHOD_PLAIN_TEXT;
 
 public class PasswordHashProcessorTest {
 
@@ -174,6 +175,39 @@ public class PasswordHashProcessorTest {
 
         assertTrue(withLegacy.validatePassword(PASSWORD, plainHash, SALT));
         assertFalse(withLegacy.validatePassword("wrong", plainHash, SALT));
+    }
+
+    @Test
+    public void testValueNotInFormatVerifiesWithConfiguredParametersOfLegacyAlgorithm() throws Exception {
+
+        // Stored with non-default parameters before the format; the legacy algorithm is the configured one.
+        String plainHash = processor(IteratedHashProviderFactory.ALGORITHM, "{\"iterations\":\"3\"}", false)
+                .hashPassword(PASSWORD, SALT);
+
+        Map<String, String> config = new HashMap<>();
+        config.put(PASSWORD_HASH_DIGEST_FUNCTION, IteratedHashProviderFactory.ALGORITHM);
+        config.put(PASSWORD_HASH_ALGORITHM_PROPERTIES, "{\"iterations\":\"3\"}");
+        config.put(ENABLE_SELF_DESCRIBING_PASSWORD_HASH, "true");
+        config.put(LEGACY_PASSWORD_HASH_DIGEST_FUNCTION, IteratedHashProviderFactory.ALGORITHM);
+        PasswordHashProcessor processor = new PasswordHashProcessor(config);
+
+        assertTrue(processor.validatePassword(PASSWORD, plainHash, SALT));
+        assertFalse(processor.validatePassword("wrong", plainHash, SALT));
+    }
+
+    @Test
+    public void testEnabledWithoutDigestRecordsPlainText() throws Exception {
+
+        // Without a digest function the password is stored as it is.
+        PasswordHashProcessor processor = processor(null, null, true);
+        String stored = processor.hashPassword(PASSWORD, SALT);
+
+        PasswordHash hash = PasswordHash.parse(stored);
+        assertNotNull(hash);
+        assertEquals(hash.getAlgorithm(), PASSWORD_HASH_METHOD_PLAIN_TEXT);
+        assertTrue(processor.validatePassword(PASSWORD, stored, SALT));
+        assertFalse(processor.validatePassword("wrong", stored, SALT));
+        assertFalse(processor.isUpgradeRequired(stored));
     }
 
     @Test

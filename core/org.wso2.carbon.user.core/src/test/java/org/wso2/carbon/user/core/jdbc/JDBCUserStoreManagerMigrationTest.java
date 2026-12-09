@@ -150,6 +150,18 @@ public class JDBCUserStoreManagerMigrationTest extends BaseTestCase {
     }
 
     @Test
+    public void testUpgradedHashVerifiesAfterPublicSignIn() throws Exception {
+
+        addLegacyUser("publicsigninuser");
+        JDBCUserStoreManager userStoreManager = userStoreManager();
+
+        // The public sign-in passes the password as a Secret, which is verified and then hashed again.
+        Assert.assertTrue(userStoreManager.authenticate("publicsigninuser", PASSWORD));
+        Assert.assertTrue(isUpgraded(storedPassword("publicsigninuser")));
+        Assert.assertTrue(userStoreManager.authenticate("publicsigninuser", PASSWORD));
+    }
+
+    @Test
     public void testWrongPasswordIsNotUpgraded() throws Exception {
 
         addLegacyUser("wrongpassworduser");

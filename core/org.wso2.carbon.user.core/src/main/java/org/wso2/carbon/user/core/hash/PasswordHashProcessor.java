@@ -30,6 +30,7 @@ import org.wso2.carbon.user.core.internal.UserStoreMgtDataHolder;
 import org.wso2.carbon.utils.Secret;
 import org.wso2.carbon.utils.UnsupportedSecretTypeException;
 
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HashMap;
@@ -132,11 +133,13 @@ public class PasswordHashProcessor {
             if (digestFunction.equals(PASSWORD_HASH_METHOD_PLAIN_TEXT)) {
                 return new String(credentialObj.getChars());
             } else {
-                if (saltValue != null) {
-                    credentialObj.addChars(saltValue.toCharArray());
-                }
+                // The salt is digested after the password, so the caller's password is left unchanged.
                 MessageDigest messageDigest = MessageDigest.getInstance(digestFunction);
-                byte[] byteValue = messageDigest.digest(credentialObj.getBytes());
+                messageDigest.update(credentialObj.getBytes());
+                if (saltValue != null) {
+                    messageDigest.update(saltValue.getBytes(StandardCharsets.UTF_8));
+                }
+                byte[] byteValue = messageDigest.digest();
                 return Base64.encode(byteValue);
             }
         } catch (NoSuchAlgorithmException e) {
@@ -206,7 +209,8 @@ public class PasswordHashProcessor {
         if (storedHash == null) {
             // A value stored before the format is a hash of the legacy algorithm, or else the configured one.
             String legacyDigest = hashConfigProperties.get(LEGACY_PASSWORD_HASH_DIGEST_FUNCTION);
-            if (StringUtils.isBlank(legacyDigest)) {
+            if (StringUtils.isBlank(legacyDigest)
+                    || legacyDigest.equals(hashConfigProperties.get(PASSWORD_HASH_DIGEST_FUNCTION))) {
                 return validateHash(password, hashedPassword, saltValue);
             }
             storedHash = new PasswordHash(legacyDigest, hashedPassword, null);
@@ -273,8 +277,8 @@ public class PasswordHashProcessor {
      */
     private PasswordHash toPasswordHash(String hash) {
 
-        return new PasswordHash(hashConfigProperties.get(PASSWORD_HASH_DIGEST_FUNCTION), hash,
-                hashProvider == null ? null : hashProvider.getParameters());
+        return new PasswordHash(StringUtils.defaultIfBlank(hashConfigProperties.get(PASSWORD_HASH_DIGEST_FUNCTION),
+                PASSWORD_HASH_METHOD_PLAIN_TEXT), hash, hashProvider == null ? null : hashProvider.getParameters());
     }
 
     /**
