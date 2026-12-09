@@ -20,6 +20,7 @@ package org.wso2.carbon.user.core.hash;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
+import com.google.gson.reflect.TypeToken;
 import org.apache.axiom.om.util.Base64;
 import org.apache.commons.lang.StringUtils;
 import org.wso2.carbon.user.core.exceptions.HashProviderException;
@@ -38,6 +39,7 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.ENABLE_SELF_DESCRIBING_PASSWORD_HASH;
+import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.LEGACY_PASSWORD_HASH_ALGORITHM_PROPERTIES;
 import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.LEGACY_PASSWORD_HASH_DIGEST_FUNCTION;
 import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.PASSWORD_HASH_ALGORITHM_PROPERTIES;
 import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.PASSWORD_HASH_DIGEST_FUNCTION;
@@ -210,11 +212,13 @@ public class PasswordHashProcessor {
         if (storedHash == null) {
             // A value stored before the format is a hash of the legacy algorithm, or else the configured one.
             String legacyDigest = hashConfigProperties.get(LEGACY_PASSWORD_HASH_DIGEST_FUNCTION);
-            if (StringUtils.isBlank(legacyDigest)
-                    || legacyDigest.equals(hashConfigProperties.get(PASSWORD_HASH_DIGEST_FUNCTION))) {
+            String legacyProperties = hashConfigProperties.get(LEGACY_PASSWORD_HASH_ALGORITHM_PROPERTIES);
+            if (StringUtils.isBlank(legacyDigest) || (StringUtils.isBlank(legacyProperties)
+                    && legacyDigest.equals(hashConfigProperties.get(PASSWORD_HASH_DIGEST_FUNCTION)))) {
                 return validateHash(password, hashedPassword, saltValue);
             }
-            storedHash = new PasswordHash(legacyDigest, hashedPassword, null);
+            storedHash = new PasswordHash(legacyDigest, hashedPassword,
+                    new Gson().fromJson(legacyProperties, new TypeToken<Map<String, String>>() { }.getType()));
         }
         return getProcessor(storedHash).validateHash(password, storedHash.getHash(), saltValue);
     }

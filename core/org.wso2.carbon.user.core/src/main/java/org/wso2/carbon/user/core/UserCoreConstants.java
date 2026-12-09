@@ -238,6 +238,8 @@ public class UserCoreConstants {
         public static final String ENABLE_SELF_DESCRIBING_PASSWORD_HASH = "EnableSelfDescribingPasswordHash";
         // Algorithm of the password hashes stored before the self-describing format.
         public static final String LEGACY_PASSWORD_HASH_DIGEST_FUNCTION = "LegacyPasswordDigest";
+        // Parameters of the password hashes stored before the self-describing format.
+        public static final String LEGACY_PASSWORD_HASH_ALGORITHM_PROPERTIES = "LegacyHashAlgorithmProperties";
         // Rewrite an outdated password hash with the configured algorithm when the user signs in.
         public static final String ENABLE_PASSWORD_HASH_UPGRADE = "EnablePasswordHashUpgrade";
 

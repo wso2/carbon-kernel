@@ -40,6 +40,7 @@ import static org.testng.Assert.assertNotNull;
 import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertTrue;
 import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.ENABLE_SELF_DESCRIBING_PASSWORD_HASH;
+import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.LEGACY_PASSWORD_HASH_ALGORITHM_PROPERTIES;
 import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.LEGACY_PASSWORD_HASH_DIGEST_FUNCTION;
 import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.PASSWORD_HASH_ALGORITHM_PROPERTIES;
 import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.PASSWORD_HASH_DIGEST_FUNCTION;
@@ -208,6 +209,31 @@ public class PasswordHashProcessorTest {
     }
 
     @Test
+    public void testValueNotInFormatVerifiesWithLegacyParametersAfterAlgorithmChange() throws Exception {
+
+        // Stored with non-default parameters before the format; the configured algorithm has changed since.
+        String plainHash = processor(IteratedHashProviderFactory.ALGORITHM, "{\"iterations\":\"3\"}", false)
+                .hashPassword(PASSWORD, SALT);
+        PasswordHashProcessor processor = legacyProcessor("SHA-256", null, "{\"iterations\":\"3\"}");
+
+        assertTrue(processor.validatePassword(PASSWORD, plainHash, SALT));
+        assertFalse(processor.validatePassword("wrong", plainHash, SALT));
+    }
+
+    @Test
+    public void testValueNotInFormatVerifiesWithLegacyParametersAfterParameterChange() throws Exception {
+
+        // Stored with non-default parameters before the format; the configured parameters have changed since.
+        String plainHash = processor(IteratedHashProviderFactory.ALGORITHM, "{\"iterations\":\"3\"}", false)
+                .hashPassword(PASSWORD, SALT);
+        PasswordHashProcessor processor = legacyProcessor(IteratedHashProviderFactory.ALGORITHM,
+                "{\"iterations\":\"5\"}", "{\"iterations\":\"3\"}");
+
+        assertTrue(processor.validatePassword(PASSWORD, plainHash, SALT));
+        assertFalse(processor.validatePassword("wrong", plainHash, SALT));
+    }
+
+    @Test
     public void testEnabledWithoutDigestRecordsPlainText() throws Exception {
 
         // Without a digest function the password is stored as it is.
@@ -244,6 +270,21 @@ public class PasswordHashProcessorTest {
             config.put(PASSWORD_HASH_ALGORITHM_PROPERTIES, properties);
         }
         config.put(ENABLE_SELF_DESCRIBING_PASSWORD_HASH, String.valueOf(selfDescribing));
+        return new PasswordHashProcessor(config);
+    }
+
+    // The format on, with the hashes stored before it made with ITERATED-SHA-256 and the given parameters.
+    private static PasswordHashProcessor legacyProcessor(String digest, String properties, String legacyProperties)
+            throws Exception {
+
+        Map<String, String> config = new HashMap<>();
+        config.put(PASSWORD_HASH_DIGEST_FUNCTION, digest);
+        if (properties != null) {
+            config.put(PASSWORD_HASH_ALGORITHM_PROPERTIES, properties);
+        }
+        config.put(ENABLE_SELF_DESCRIBING_PASSWORD_HASH, "true");
+        config.put(LEGACY_PASSWORD_HASH_DIGEST_FUNCTION, IteratedHashProviderFactory.ALGORITHM);
+        config.put(LEGACY_PASSWORD_HASH_ALGORITHM_PROPERTIES, legacyProperties);
         return new PasswordHashProcessor(config);
     }
 
