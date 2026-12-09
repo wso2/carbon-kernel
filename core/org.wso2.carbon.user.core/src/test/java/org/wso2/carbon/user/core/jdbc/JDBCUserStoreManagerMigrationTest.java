@@ -34,7 +34,9 @@ import org.wso2.carbon.user.core.common.DefaultRealm;
 import org.wso2.carbon.user.core.config.TestRealmConfigBuilder;
 import org.wso2.carbon.user.core.hash.PasswordHash;
 import org.wso2.carbon.user.core.util.DatabaseUtil;
+import org.wso2.carbon.utils.Secret;
 import org.wso2.carbon.utils.ServerConstants;
+import org.wso2.carbon.utils.UnsupportedSecretTypeException;
 import org.wso2.carbon.utils.dbcreator.DatabaseCreator;
 import org.wso2.carbon.utils.multitenancy.MultitenantConstants;
 
@@ -174,6 +176,37 @@ public class JDBCUserStoreManagerMigrationTest extends BaseTestCase {
         Assert.assertTrue(userStoreManager.authenticate("formatoffuser", PASSWORD));
         Assert.assertFalse(userStoreManager.authenticate("formatoffuser", "WrongPassword123"));
         Assert.assertEquals(storedPassword("formatoffuser"), storedValue);
+    }
+
+    @Test
+    public void testOwnSchemeOfSubclassIsVerifiedAndNotUpgraded() throws Exception {
+
+        // A subclass that stores passwords its own way, with the format and the upgrade on.
+        JDBCUserStoreManager userStoreManager = new JDBCUserStoreManager(dataSource, realmConfig(),
+                MultitenantConstants.SUPER_TENANT_ID, false) {
+            @Override
+            protected String preparePassword(Object password, String saltValue) throws UserStoreException {
+
+                try {
+                    return "{TEST}" + new String(Secret.getSecret(password).getChars()) + saltValue;
+                } catch (UnsupportedSecretTypeException e) {
+                    throw new UserStoreException(e);
+                }
+            }
+        };
+        addLegacyUser("ownschemeuser");
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     "UPDATE UM_USER SET UM_USER_PASSWORD='{TEST}' || ? || UM_SALT_VALUE WHERE UM_USER_NAME=?")) {
+            statement.setString(1, PASSWORD);
+            statement.setString(2, "ownschemeuser");
+            statement.executeUpdate();
+        }
+        String storedValue = storedPassword("ownschemeuser");
+
+        Assert.assertTrue(userStoreManager.doAuthenticate("ownschemeuser", PASSWORD));
+        Assert.assertFalse(userStoreManager.doAuthenticate("ownschemeuser", "WrongPassword123"));
+        Assert.assertEquals(storedPassword("ownschemeuser"), storedValue);
     }
 
     @Test

@@ -3368,7 +3368,9 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
         }
 
         // A self-describing hash is verified with the algorithm it records, so the processor validates it.
-        if (!passwordHashProcessor.hasCustomValidator() && !passwordHashProcessor.isSelfDescribingHashEnabled()
+        // A subclass's own scheme (e.g. {SSHA}) can only be verified by its own preparePassword.
+        if (!passwordHashProcessor.hasCustomValidator()
+                && (!passwordHashProcessor.isSelfDescribingHashEnabled() || isPreparePasswordOverridden())
                 && PasswordHash.parse(storedPassword) == null) {
             return storedPassword != null && storedPassword.equals(preparePassword(password, saltValue));
         }
@@ -3402,7 +3404,8 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
                 : realmConfig.getUserStoreProperty(
                         JDBCCaseInsensitiveConstants.UPDATE_USER_PASSWORD_HASH_CASE_INSENSITIVE);
         try {
-            if (isReadOnly() || !passwordHashProcessor.isUpgradeRequired(storedPassword)) {
+            if (isReadOnly() || isPreparePasswordOverridden()
+                    || !passwordHashProcessor.isUpgradeRequired(storedPassword)) {
                 return;
             }
             try (PreparedStatement prepStmt = dbConnection.prepareStatement(sqlStmt)) {
@@ -3414,6 +3417,10 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
                 prepStmt.executeUpdate();
             }
             dbConnection.commit();
+            if (log.isDebugEnabled()) {
+                log.debug("Upgraded the password hash of user: " + userName + " in user store "
+                        + getMyDomainName());
+            }
         } catch (SQLException | UserStoreException | PasswordHashingException | RuntimeException e) {
             DatabaseUtil.rollBack(dbConnection);
             log.warn("Could not upgrade a password hash in user store " + getMyDomainName() + ".");
@@ -3421,6 +3428,22 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
                 log.debug("Could not upgrade the password hash of user: " + userName, e);
             }
         }
+    }
+
+    /**
+     * @return true if a subclass stores passwords its own way by overriding preparePassword(Object, String).
+     */
+    private boolean isPreparePasswordOverridden() {
+
+        for (Class<?> type = getClass(); type != JDBCUserStoreManager.class; type = type.getSuperclass()) {
+            try {
+                type.getDeclaredMethod("preparePassword", Object.class, String.class);
+                return true;
+            } catch (NoSuchMethodException e) {
+                // Not declared at this level; check the parent.
+            }
+        }
+        return false;
     }
 
     /**
