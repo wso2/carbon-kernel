@@ -23,6 +23,7 @@ import org.testng.annotations.AfterClass;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
 import org.wso2.carbon.user.core.exceptions.HashProviderException;
+import org.wso2.carbon.user.core.exceptions.PasswordHashingClientException;
 import org.wso2.carbon.user.core.internal.UserStoreMgtDataHolder;
 
 import java.io.File;
@@ -157,6 +158,15 @@ public class PasswordHashProcessorTest {
 
         assertTrue(disabled.validatePassword(PASSWORD, stored, SALT));
         assertFalse(disabled.validatePassword("wrong", stored, SALT));
+    }
+
+    @Test(expectedExceptions = PasswordHashingClientException.class,
+            expectedExceptionsMessageRegExp = "The password hash algorithm UNKNOWN-ALGORITHM is not available.")
+    public void testUnavailableRecordedAlgorithmIsReported() throws Exception {
+
+        // Failing as a wrong password would lock out users over a configuration problem.
+        processor("SHA-256", null, true).validatePassword(PASSWORD,
+                new PasswordHash("UNKNOWN-ALGORITHM", "aGFzaA==", null).format(), SALT);
     }
 
     @Test

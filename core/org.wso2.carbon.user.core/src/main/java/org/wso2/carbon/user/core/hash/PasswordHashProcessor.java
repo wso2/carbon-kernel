@@ -145,7 +145,8 @@ public class PasswordHashProcessor {
                 return Base64.encode(byteValue);
             }
         } catch (NoSuchAlgorithmException e) {
-            throw new PasswordHashingClientException("Error occurred while preparing password.", e);
+            throw new PasswordHashingClientException("The password hash algorithm " + digestFunction
+                    + " is not available.", e);
         }
     }
 
