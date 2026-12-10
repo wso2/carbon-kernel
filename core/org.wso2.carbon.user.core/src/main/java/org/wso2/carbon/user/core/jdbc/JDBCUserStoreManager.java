@@ -46,6 +46,7 @@ import org.wso2.carbon.user.core.dto.RoleDTO;
 import org.wso2.carbon.user.core.exceptions.HashProviderException;
 import org.wso2.carbon.user.core.exceptions.PasswordHashingException;
 import org.wso2.carbon.user.core.hash.HashProviderFactory;
+import org.wso2.carbon.user.core.hash.PasswordHash;
 import org.wso2.carbon.user.core.hash.PasswordHashProcessor;
 import org.wso2.carbon.user.core.hybrid.HybridJDBCConstants;
 import org.wso2.carbon.user.core.internal.UserStoreMgtDataHolder;
@@ -1869,6 +1870,7 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
                 } else {
                     if (this.validatePassword(credential, storedPassword, saltValue)) {
                         isAuthed = true;
+                        migratePasswordHash(dbConnection, userName, credential, storedPassword, saltValue);
                     }
                 }
             }
@@ -3365,7 +3367,11 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
             throw new UserStoreException("PasswordHashProcessor is not initialized.");
         }
 
-        if (!passwordHashProcessor.hasCustomValidator()) {
+        // A self-describing hash is verified with the algorithm it records, so the processor validates it.
+        // A subclass's own scheme (e.g. {SSHA}) can only be verified by its own preparePassword.
+        if (!passwordHashProcessor.hasCustomValidator()
+                && (!passwordHashProcessor.isSelfDescribingHashEnabled() || isPreparePasswordOverridden())
+                && PasswordHash.parse(storedPassword) == null) {
             return storedPassword != null && storedPassword.equals(preparePassword(password, saltValue));
         }
 
@@ -3374,6 +3380,70 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
         } catch (PasswordHashingException e) {
             throw new UserStoreException(e);
         }
+    }
+
+    /**
+     * Rewrites a verified password hash with the configured algorithm and parameters when the upgrade is enabled
+     * and the hash is outdated. A failure is logged and does not fail the sign-in.
+     *
+     * @param dbConnection   The connection the password was read with.
+     * @param userName       The user name.
+     * @param credential     The password that was verified.
+     * @param storedPassword The stored hash it was verified against.
+     * @param saltValue      The stored salt.
+     */
+    protected void migratePasswordHash(Connection dbConnection, String userName, Object credential,
+                                       String storedPassword, String saltValue) {
+
+        if (!passwordHashProcessor.isSelfDescribingHashEnabled() || saltValue == null || !Boolean.parseBoolean(
+                realmConfig.getUserStoreProperty(UserCoreConstants.RealmConfig.ENABLE_PASSWORD_HASH_UPGRADE))) {
+            return;
+        }
+        String sqlStmt = isCaseSensitiveUsername()
+                ? realmConfig.getUserStoreProperty(JDBCRealmConstants.UPDATE_USER_PASSWORD_HASH)
+                : realmConfig.getUserStoreProperty(
+                        JDBCCaseInsensitiveConstants.UPDATE_USER_PASSWORD_HASH_CASE_INSENSITIVE);
+        try {
+            if (isReadOnly() || isPreparePasswordOverridden()
+                    || !passwordHashProcessor.isUpgradeRequired(storedPassword)) {
+                return;
+            }
+            try (PreparedStatement prepStmt = dbConnection.prepareStatement(sqlStmt)) {
+                prepStmt.setString(1, passwordHashProcessor.hashPassword(credential, saltValue));
+                prepStmt.setString(2, userName);
+                prepStmt.setInt(3, tenantId);
+                prepStmt.setString(4, storedPassword);
+                prepStmt.setString(5, saltValue);
+                prepStmt.executeUpdate();
+            }
+            dbConnection.commit();
+            if (log.isDebugEnabled()) {
+                log.debug("Upgraded the password hash of user: " + userName + " in user store "
+                        + getMyDomainName());
+            }
+        } catch (SQLException | UserStoreException | PasswordHashingException | RuntimeException e) {
+            DatabaseUtil.rollBack(dbConnection);
+            log.warn("Could not upgrade a password hash in user store " + getMyDomainName() + ".");
+            if (log.isDebugEnabled()) {
+                log.debug("Could not upgrade the password hash of user: " + userName, e);
+            }
+        }
+    }
+
+    /**
+     * @return true if a subclass stores passwords its own way by overriding preparePassword(Object, String).
+     */
+    private boolean isPreparePasswordOverridden() {
+
+        for (Class<?> type = getClass(); type != JDBCUserStoreManager.class; type = type.getSuperclass()) {
+            try {
+                type.getDeclaredMethod("preparePassword", Object.class, String.class);
+                return true;
+            } catch (NoSuchMethodException e) {
+                // Not declared at this level; check the parent.
+            }
+        }
+        return false;
     }
 
     /**
