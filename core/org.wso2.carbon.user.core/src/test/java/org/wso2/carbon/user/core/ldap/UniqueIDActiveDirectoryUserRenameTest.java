@@ -197,6 +197,32 @@ public class UniqueIDActiveDirectoryUserRenameTest {
     }
 
     @Test
+    public void testCommonNameMappedInUpperCase() throws Exception {
+
+        switchOn();
+        Map<String, String> attributes = new HashMap<>();
+        attributes.put(LDAPConstants.CN_CAPITALIZED, "user1 renamed");
+        String userEntry = manager.handleLdapUserIdAttributeChangesAndGetUserEntry(attributes, subDirContext,
+                USER_ENTRY);
+        assertEquals(userEntry, "CN=user1 renamed,OU=Dept");
+        verify(subDirContext).rename(new LdapName(USER_ENTRY), new LdapName("CN=user1 renamed,OU=Dept"));
+        assertFalse(attributes.containsKey(LDAPConstants.CN_CAPITALIZED));
+    }
+
+    @Test
+    public void testCommonNameMappedInUpperCaseIsLeftAloneByDefault() throws Exception {
+
+        Map<String, String> attributes = new HashMap<>();
+        attributes.put(LDAPConstants.CN_CAPITALIZED, "user1 renamed");
+        String userEntry = manager.handleLdapUserIdAttributeChangesAndGetUserEntry(attributes, subDirContext,
+                USER_ENTRY);
+        assertEquals(userEntry, USER_ENTRY);
+        verify(subDirContext, never()).rename(any(Name.class), any(Name.class));
+        verify(subDirContext, never()).rename(anyString(), anyString());
+        assertEquals(attributes.get(LDAPConstants.CN_CAPITALIZED), "user1 renamed");
+    }
+
+    @Test
     public void testUpdateWithoutCommonName() throws Exception {
 
         switchOn();

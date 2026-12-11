@@ -808,19 +808,34 @@ public class UniqueIDActiveDirectoryUserStoreManager extends UniqueIDReadWriteLD
                                                                      String returnedUserEntry)
             throws NamingException {
 
-        if (!isUserRenameWithinParentEnabled() || !userAttributeValues.containsKey(LDAPConstants.CN)) {
+        String commonNameAttribute =
+                isUserRenameWithinParentEnabled() ? getCommonNameAttribute(userAttributeValues) : null;
+        if (commonNameAttribute == null) {
             // Off by default: the rename stays relative to the user search base.
             handleLdapUserIdAttributeChanges(userAttributeValues, subDirContext, returnedUserEntry);
             return returnedUserEntry;
         }
         String commonName = StringUtils.EMPTY;
-        if (userAttributeValues.get(LDAPConstants.CN) instanceof String) {
-            commonName = (String) userAttributeValues.get(LDAPConstants.CN);
-        } else if (userAttributeValues.get(LDAPConstants.CN) instanceof List) {
-            commonName = (String) ((List) userAttributeValues.get(LDAPConstants.CN)).get(0);
+        if (userAttributeValues.get(commonNameAttribute) instanceof String) {
+            commonName = (String) userAttributeValues.get(commonNameAttribute);
+        } else if (userAttributeValues.get(commonNameAttribute) instanceof List) {
+            commonName = (String) ((List) userAttributeValues.get(commonNameAttribute)).get(0);
         }
-        userAttributeValues.remove(LDAPConstants.CN);
+        userAttributeValues.remove(commonNameAttribute);
         return renameUserWithinParent(subDirContext, returnedUserEntry, commonName);
+    }
+
+    /**
+     * Returns the attribute that holds the common name in the given update, in the letter case it is mapped with.
+     */
+    private String getCommonNameAttribute(Map<String, ? extends Object> userAttributeValues) {
+
+        for (String attributeName : userAttributeValues.keySet()) {
+            if (LDAPConstants.CN.equalsIgnoreCase(attributeName)) {
+                return attributeName;
+            }
+        }
+        return null;
     }
 
     /**
@@ -924,15 +939,16 @@ public class UniqueIDActiveDirectoryUserStoreManager extends UniqueIDReadWriteLD
         try {
             Attributes updatedAttributes = new BasicAttributes(true);
 
+            if (isUserRenameWithinParentEnabled() && LDAPConstants.CN.equalsIgnoreCase(attributeName)) {
+                subDirContext = (DirContext) dirContext.lookup(escapeDNForSearch(userSearchBase));
+                String updatedUserEntry = renameUserWithinParent(subDirContext, returnedUserEntry, value);
+                if (!StringUtils.equals(returnedUserEntry, updatedUserEntry)) {
+                    removeRenamedUserFromUserCache(givenUserID, userSearchResult);
+                }
+                return;
+            }
             if (LDAPConstants.CN_CAPITALIZED.equals(attributeName)) {
                 subDirContext = (DirContext) dirContext.lookup(escapeDNForSearch(userSearchBase));
-                if (isUserRenameWithinParentEnabled()) {
-                    String updatedUserEntry = renameUserWithinParent(subDirContext, returnedUserEntry, value);
-                    if (!StringUtils.equals(returnedUserEntry, updatedUserEntry)) {
-                        removeRenamedUserFromUserCache(givenUserID, userSearchResult);
-                    }
-                    return;
-                }
                 subDirContext.rename(returnedUserEntry, LDAPConstants.CN_CAPITALIZED + "=" + value);
                 return;
             }
