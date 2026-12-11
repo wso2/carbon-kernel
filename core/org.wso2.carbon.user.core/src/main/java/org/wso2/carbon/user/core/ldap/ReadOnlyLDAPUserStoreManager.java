@@ -4560,6 +4560,14 @@ public class ReadOnlyLDAPUserStoreManager extends AbstractUserStoreManager {
     }
 
     /**
+     * Returns the suffix of the user DN cache name, which is unique to this user store manager instance by default.
+     */
+    protected String getUserDnCacheNameSuffix() {
+
+        return String.valueOf(this.hashCode());
+    }
+
+    /**
      * Initialize the user cache.
      * Uses Javax cache. Any existing cache with the same name will be removed and re-attach an new one.
      */
@@ -4615,7 +4623,7 @@ public class ReadOnlyLDAPUserStoreManager extends AbstractUserStoreManager {
         }
         try {
             startTenantFlow();
-            userDnCacheName = USER_CACHE_NAME_PREFIX + this.hashCode();
+            userDnCacheName = USER_CACHE_NAME_PREFIX + getUserDnCacheNameSuffix();
             cacheManager = Caching.getCacheManagerFactory().getCacheManager(USER_CACHE_MANAGER);
 
             // Unconditionally remove the cache, so that it can be reconfigured.

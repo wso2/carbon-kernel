@@ -21,6 +21,7 @@ import org.apache.commons.lang.ArrayUtils;
 import org.apache.commons.lang.StringUtils;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
+import org.wso2.carbon.base.ServerConfiguration;
 import org.wso2.carbon.user.api.Properties;
 import org.wso2.carbon.user.api.Property;
 import org.wso2.carbon.user.api.RealmConfiguration;
@@ -36,6 +37,7 @@ import org.wso2.carbon.user.core.util.JNDIUtil;
 import org.wso2.carbon.utils.Secret;
 import org.wso2.carbon.utils.UnsupportedSecretTypeException;
 
+import javax.naming.CompositeName;
 import javax.naming.Name;
 import javax.naming.NameAlreadyBoundException;
 import javax.naming.NameParser;
@@ -53,6 +55,8 @@ import javax.naming.directory.ModificationItem;
 import javax.naming.directory.NoSuchAttributeException;
 import javax.naming.directory.SearchControls;
 import javax.naming.directory.SearchResult;
+import javax.naming.ldap.LdapName;
+import javax.naming.ldap.Rdn;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -799,6 +803,85 @@ public class UniqueIDActiveDirectoryUserStoreManager extends UniqueIDReadWriteLD
     }
 
     @Override
+    protected String handleLdapUserIdAttributeChangesAndGetUserEntry(Map<String, ? extends Object> userAttributeValues,
+                                                                     DirContext subDirContext,
+                                                                     String returnedUserEntry)
+            throws NamingException {
+
+        String commonNameAttribute =
+                isUserRenameWithinParentEnabled() ? getCommonNameAttribute(userAttributeValues) : null;
+        if (commonNameAttribute == null) {
+            // Off by default: the rename stays relative to the user search base.
+            handleLdapUserIdAttributeChanges(userAttributeValues, subDirContext, returnedUserEntry);
+            return returnedUserEntry;
+        }
+        String commonName = StringUtils.EMPTY;
+        if (userAttributeValues.get(commonNameAttribute) instanceof String) {
+            commonName = (String) userAttributeValues.get(commonNameAttribute);
+        } else if (userAttributeValues.get(commonNameAttribute) instanceof List) {
+            commonName = (String) ((List) userAttributeValues.get(commonNameAttribute)).get(0);
+        }
+        userAttributeValues.remove(commonNameAttribute);
+        return renameUserWithinParent(subDirContext, returnedUserEntry, commonName);
+    }
+
+    /**
+     * Returns the attribute that holds the common name in the given update, in the letter case it is mapped with.
+     */
+    private String getCommonNameAttribute(Map<String, ? extends Object> userAttributeValues) {
+
+        for (String attributeName : userAttributeValues.keySet()) {
+            if (LDAPConstants.CN.equalsIgnoreCase(attributeName)) {
+                return attributeName;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Returns a node independent suffix so that user DN cache removals reach the other nodes of a cluster.
+     */
+    @Override
+    protected String getUserDnCacheNameSuffix() {
+
+        if (!isUserRenameWithinParentEnabled()) {
+            return super.getUserDnCacheNameSuffix();
+        }
+        String domainName = realmConfig.getUserStoreProperty(UserCoreConstants.RealmConfig.PROPERTY_DOMAIN_NAME);
+        return StringUtils.isNotBlank(domainName) ? domainName : UserCoreConstants.PRIMARY_DEFAULT_DOMAIN_NAME;
+    }
+
+    /**
+     * Whether UserStore/enableADUserRenameWithinParent
+     * (deployment.toml user_store_commons.enable_ad_user_rename_within_parent) is on.
+     */
+    private boolean isUserRenameWithinParentEnabled() {
+
+        return Boolean.parseBoolean(ServerConfiguration.getInstance()
+                .getFirstProperty(UserCoreConstants.PROP_ENABLE_AD_USER_RENAME_WITHIN_PARENT));
+    }
+
+    /**
+     * Renames the user entry under its current parent and returns the entry name to use afterwards. Sends no rename
+     * when the common name is unchanged.
+     */
+    private String renameUserWithinParent(DirContext subDirContext, String userEntry, String commonName)
+            throws NamingException {
+
+        // The search result name is a composite name, its first component is the LDAP name.
+        LdapName currentName = new LdapName(new CompositeName(userEntry).get(0));
+        Rdn currentRdn = currentName.getRdn(currentName.size() - 1);
+        if (LDAPConstants.CN.equalsIgnoreCase(currentRdn.getType())
+                && StringUtils.equals(commonName, String.valueOf(currentRdn.getValue()))) {
+            return userEntry;
+        }
+        LdapName newName = new LdapName(currentName.getRdns().subList(0, currentName.size() - 1));
+        newName.add(new Rdn(LDAPConstants.CN_CAPITALIZED, commonName));
+        subDirContext.rename(currentName, newName);
+        return new CompositeName().add(newName.toString()).toString();
+    }
+
+    @Override
     public void doSetUserClaimValue(String userName, String claimURI, String claimValue, String profileName)
             throws UserStoreException {
 
@@ -808,6 +891,8 @@ public class UniqueIDActiveDirectoryUserStoreManager extends UniqueIDReadWriteLD
     @Override
     public void doSetUserAttributeWithID(String userID, String attributeName, String value, String profileName)
             throws UserStoreException {
+
+        String givenUserID = userID;
         // Get the LDAP Directory context.
         DirContext dirContext = this.connectionSource.getContext();
         DirContext subDirContext = null;
@@ -832,11 +917,13 @@ public class UniqueIDActiveDirectoryUserStoreManager extends UniqueIDReadWriteLD
 
         NamingEnumeration<SearchResult> returnedResultList = null;
         String returnedUserEntry;
+        SearchResult userSearchResult;
 
         try {
             returnedResultList = dirContext.search(escapeDNForSearch(userSearchBase), userSearchFilter, searchControls);
             // Assume only one user is returned from the search.
-            returnedUserEntry = returnedResultList.next().getName();
+            userSearchResult = returnedResultList.next();
+            returnedUserEntry = userSearchResult.getName();
         } catch (NamingException e) {
             String errorMessage = "Results could not be retrieved from the directory context for user : " + userID;
 
@@ -852,6 +939,14 @@ public class UniqueIDActiveDirectoryUserStoreManager extends UniqueIDReadWriteLD
         try {
             Attributes updatedAttributes = new BasicAttributes(true);
 
+            if (isUserRenameWithinParentEnabled() && LDAPConstants.CN.equalsIgnoreCase(attributeName)) {
+                subDirContext = (DirContext) dirContext.lookup(escapeDNForSearch(userSearchBase));
+                String updatedUserEntry = renameUserWithinParent(subDirContext, returnedUserEntry, value);
+                if (!StringUtils.equals(returnedUserEntry, updatedUserEntry)) {
+                    removeRenamedUserFromUserCache(givenUserID, userSearchResult);
+                }
+                return;
+            }
             if (LDAPConstants.CN_CAPITALIZED.equals(attributeName)) {
                 subDirContext = (DirContext) dirContext.lookup(escapeDNForSearch(userSearchBase));
                 subDirContext.rename(returnedUserEntry, LDAPConstants.CN_CAPITALIZED + "=" + value);
