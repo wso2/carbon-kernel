@@ -50,9 +50,9 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.DatagramSocket;
+import java.net.MalformedURLException;
 import java.net.ServerSocket;
 import java.net.URL;
-import java.net.URLEncoder;
 import java.nio.file.Paths;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
@@ -224,6 +224,22 @@ public class CarbonTomcat extends Tomcat implements CarbonTomcatService {
     }
 
     /**
+     * Builds the URL of an entry inside a packed web application.
+     * <p>
+     * The path is converted to a file URL so that characters such as spaces are escaped the way the URL handlers
+     * expect them. Form encoding ({@link java.net.URLEncoder}) turns a space into '+', which no longer resolves to
+     * the file on disk.
+     *
+     * @param webappFile packed web application
+     * @param entryName  name of the entry inside the archive
+     * @return URL of the entry inside the archive
+     * @throws MalformedURLException if the web application file cannot be converted to a URL
+     */
+    static URL entryUrl(File webappFile, String entryName) throws MalformedURLException {
+        return new URL("jar:" + webappFile.toURI().toURL().toExternalForm() + "!/" + entryName);
+    }
+
+    /**
      * web-app addition
      *
      * @param host              virtual host for the webapp
@@ -291,8 +307,7 @@ public class CarbonTomcat extends Tomcat implements CarbonTomcatService {
                 webappJarFile = new JarFile(webappFilePath);
                 contextXmlFileEntry = webappJarFile.getJarEntry(Constants.ApplicationContextXml);
                 if (contextXmlFileEntry != null) {
-                    ctx.setConfigFile(new URL("jar:file:" + URLEncoder.encode(webappFilePath, "UTF-8") + "!/" +
-                            Constants.ApplicationContextXml));
+                    ctx.setConfigFile(entryUrl(f, Constants.ApplicationContextXml));
                 }
             }
             if (ctx instanceof StandardContext) {
