@@ -236,7 +236,11 @@ public class CarbonTomcat extends Tomcat implements CarbonTomcatService {
      * @throws MalformedURLException if the web application file cannot be converted to a URL
      */
     static URL entryUrl(File webappFile, String entryName) throws MalformedURLException {
-        return new URL("jar:" + webappFile.toURI().toURL().toExternalForm() + "!/" + entryName);
+        // File.toURI() leaves '!' unescaped because it is a legal character in a URI, but JarURLConnection
+        // splits the archive URL at the first "!/", so a web application path that contains '!' would be cut
+        // short. Escape it, which is what the previous form encoder did by accident.
+        String archiveUrl = webappFile.toURI().toURL().toExternalForm().replace("!", "%21");
+        return new URL("jar:" + archiveUrl + "!/" + entryName);
     }
 
     /**

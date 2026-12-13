@@ -54,6 +54,18 @@ public class CarbonTomcatEntryUrlTest {
         assertEquals(CONTEXT_XML_CONTENT, read(CarbonTomcat.entryUrl(packedWebApp("dir with space"), CONTEXT_XML)));
     }
 
+    @Test
+    public void testEntryUrlResolvesWhenInstallationPathHasAnExclamationMark() throws Exception {
+
+        assertEquals(CONTEXT_XML_CONTENT, read(CarbonTomcat.entryUrl(packedWebApp("install!"), CONTEXT_XML)));
+    }
+
+    @Test
+    public void testEntryUrlResolvesWhenInstallationPathHasAnExclamationMarkAndSpaces() throws Exception {
+
+        assertEquals(CONTEXT_XML_CONTENT, read(CarbonTomcat.entryUrl(packedWebApp("install ! dir"), CONTEXT_XML)));
+    }
+
     private File packedWebApp(String directoryName) throws Exception {
 
         File war = new File(temporaryFolder.newFolder(directoryName), "app.war");
