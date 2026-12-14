@@ -92,8 +92,8 @@ public class ChrootWrapper {
         }
 
         if (path.startsWith("//")) {
-            // This is an absolute path, so just strip the doubled slash
-            return path.substring(1);
+            // Absolute path: strip the doubled slash, but keep it inside the chroot like any other path.
+            return basePrefix + path.substring(1);
         }
         if (!path.startsWith(RegistryConstants.ROOT_PATH)) {
             path = RegistryConstants.ROOT_PATH + path;
