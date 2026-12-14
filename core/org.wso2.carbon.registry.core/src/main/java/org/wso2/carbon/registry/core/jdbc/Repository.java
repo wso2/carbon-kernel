@@ -387,6 +387,12 @@ public class Repository {
                 throw new RegistryException(msg);
             }
             url = new URL(sourceURL);
+            // Allow only http and https. A file: prefix check alone does not cover wrapping schemes
+            // such as jar:file:.
+            String urlProtocol = (url.getProtocol() == null) ? "" : url.getProtocol().toLowerCase();
+            if (!"https".equals(urlProtocol) && !"http".equals(urlProtocol)) {
+                throw new RegistryException("The source URL scheme is not allowed: " + urlProtocol);
+            }
         } catch (MalformedURLException e) {
             String msg = "Given source URL is not valid.";
             throw new RegistryException(msg, e);
