@@ -59,7 +59,7 @@ public class UserCoreErrorConstants {
         ERROR_CODE_ERROR_WHILE_AUTHENTICATION("31001", "Un-expected error while authenticating. %s"),
         ERROR_CODE_ERROR_WHILE_PRE_AUTHENTICATION("31002", "Un-expected error while pre-authenticating, %s"),
         ERROR_CODE_TENANT_DEACTIVATED("31003", "Tenant has been deactivated. TenantID : %s"),
-        ERROR_CODE_ERROR_WHILE_POST_AUTHENTICATION("31004", "TUn-expected error while post-authentication, %s"),
+        ERROR_CODE_ERROR_WHILE_POST_AUTHENTICATION("31004", "Un-expected error while post-authentication, %s"),
         ERROR_CODE_ERROR_INCORRECT_CREDENTIAL(
                 "31005", "Authentication failure. Incorrect username or password is provided."),
 
