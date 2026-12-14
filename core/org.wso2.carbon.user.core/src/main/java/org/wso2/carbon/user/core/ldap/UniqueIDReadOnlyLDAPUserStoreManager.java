@@ -3201,7 +3201,7 @@ public class UniqueIDReadOnlyLDAPUserStoreManager extends ReadOnlyLDAPUserStoreM
         }
         try {
             startTenantFlow();
-            userDnCacheName = USER_CACHE_NAME_PREFIX + this.hashCode();
+            userDnCacheName = USER_CACHE_NAME_PREFIX + getUserDnCacheNameSuffix();
             cacheManager = Caching.getCacheManagerFactory().getCacheManager(USER_CACHE_MANAGER);
 
             // Unconditionally remove the cache, so that it can be reconfigured.
@@ -3268,6 +3268,25 @@ public class UniqueIDReadOnlyLDAPUserStoreManager extends ReadOnlyLDAPUserStoreM
         } catch (IllegalStateException e) {
             log.error("Error occurred while getting User DN from cache having search base : " + userSearchBase, e);
             return null;
+        } finally {
+            PrivilegedCarbonContext.endTenantFlow();
+        }
+    }
+
+    /**
+     * Removes every entry of the user DN cache, on the other nodes of a cluster too.
+     */
+    void clearUserCache() {
+
+        try {
+            startTenantFlow();
+            Cache<String, LdapName> userDnCache = createOrGetUserDnCache();
+            if (userDnCache == null) {
+                return;
+            }
+            userDnCache.removeAll();
+        } catch (IllegalStateException e) {
+            log.error("Error occurred while clearing the User DN cache having search base : " + userSearchBase, e);
         } finally {
             PrivilegedCarbonContext.endTenantFlow();
         }
@@ -3355,7 +3374,9 @@ public class UniqueIDReadOnlyLDAPUserStoreManager extends ReadOnlyLDAPUserStoreM
     @Override
     protected void finalize() throws Throwable {
 
-        if (cacheManager != null && userDnCacheName != null) {
+        if (cacheManager != null && userDnCacheName != null
+                && userDnCacheName.equals(USER_CACHE_NAME_PREFIX + this.hashCode())) {
+            // A cache that is not named per instance can be in use by the instance that replaced this one.
             // Remove the userDN cache, as we created a DN cache per an instance of this class.
             // Any change in LDAP User Store config, too should invalidate the cache and remove it from memory.
             try {

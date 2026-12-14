@@ -39,6 +39,7 @@ import org.wso2.carbon.user.core.claim.ClaimManager;
 import org.wso2.carbon.user.core.common.Group;
 import org.wso2.carbon.user.core.common.RoleContext;
 import org.wso2.carbon.user.core.common.User;
+import org.wso2.carbon.user.core.common.UserIdResolverCache;
 import org.wso2.carbon.user.core.constants.UserCoreErrorConstants;
 import org.wso2.carbon.user.core.hybrid.HybridRoleManager;
 import org.wso2.carbon.user.core.profile.ProfileConfigurationManager;
@@ -83,6 +84,10 @@ import javax.sql.DataSource;
 
 import static org.wso2.carbon.user.core.UserStoreConfigConstants.DEFAULT_CONNECTION_RETRY_COUNT;
 import static org.wso2.carbon.user.core.UserStoreConfigConstants.GROUP_ID_ATTRIBUTE;
+import static org.wso2.carbon.user.core.UserStoreConfigConstants.RESOLVE_USER_ID_FROM_USER_NAME_CACHE_NAME;
+import static org.wso2.carbon.user.core.UserStoreConfigConstants.RESOLVE_USER_NAME_FROM_UNIQUE_USER_ID_CACHE_NAME;
+import static org.wso2.carbon.user.core.UserStoreConfigConstants.RESOLVE_USER_NAME_FROM_USER_ID_CACHE_NAME;
+import static org.wso2.carbon.user.core.UserStoreConfigConstants.RESOLVE_USER_UNIQUE_ID_FROM_USER_NAME_CACHE_NAME;
 import static org.wso2.carbon.user.core.constants.UserCoreErrorConstants.ErrorMessages.ERROR_CODE_DUPLICATE_WHILE_WRITING_TO_DATABASE;
 import static org.wso2.carbon.user.core.constants.UserCoreErrorConstants.ErrorMessages.ERROR_CODE_USER_ALREADY_EXISTS;
 import static org.wso2.carbon.user.core.constants.UserCoreErrorConstants.ErrorMessages.ERROR_EMPTY_GROUP_ID;
@@ -1023,6 +1028,8 @@ public class UniqueIDReadWriteLDAPUserStoreManager extends UniqueIDReadOnlyLDAPU
     @Override
     protected void doSetUserAttributesWithID(String userID, Map<String, String> processedClaimAttributes,
                                              String profileName) throws UserStoreException {
+
+        String givenUserID = userID;
         // Get the LDAP Directory context.
         DirContext dirContext = this.connectionSource.getContext();
         DirContext subDirContext = null;
@@ -1052,6 +1059,7 @@ public class UniqueIDReadWriteLDAPUserStoreManager extends UniqueIDReadOnlyLDAPU
 
         NamingEnumeration<SearchResult> returnedResultList = null;
         String returnedUserEntry = "";
+        boolean userEntryResolved = false;
 
         try {
             subDirContext = (DirContext) dirContext.lookup(escapeDNForSearch(userSearchBase));
@@ -1059,11 +1067,16 @@ public class UniqueIDReadWriteLDAPUserStoreManager extends UniqueIDReadOnlyLDAPU
 
             // Assume only one user is returned from the search.
             if (returnedResultList.hasMore()) {
-                returnedUserEntry = returnedResultList.next().getName();
-                handleLdapUserIdAttributeChanges(processedClaimAttributes, subDirContext,
-                        returnedUserEntry);
+                SearchResult userSearchResult = returnedResultList.next();
+                returnedUserEntry = userSearchResult.getName();
+                String updatedUserEntry = handleLdapUserIdAttributeChangesAndGetUserEntry(
+                        processedClaimAttributes, subDirContext, returnedUserEntry);
+                if (!StringUtils.equals(returnedUserEntry, updatedUserEntry)) {
+                    removeRenamedUserFromUserCache(givenUserID, userSearchResult);
+                    returnedUserEntry = updatedUserEntry;
+                }
             }
-
+            userEntryResolved = true;
         } catch (NamingException e) {
             String errorMessage = "Results could not be retrieved from the directory context for user : " + userID;
 
@@ -1074,6 +1087,11 @@ public class UniqueIDReadWriteLDAPUserStoreManager extends UniqueIDReadOnlyLDAPU
             throw new UserStoreException(errorMessage, e);
         } finally {
             JNDIUtil.closeNamingEnumeration(returnedResultList);
+            if (!userEntryResolved) {
+                // The update stops here, so the contexts are not closed further down.
+                JNDIUtil.closeContext(subDirContext);
+                JNDIUtil.closeContext(dirContext);
+            }
         }
 
         if (processedClaimAttributes.containsKey(realmConfig.getUserStoreProperty(
@@ -1135,6 +1153,7 @@ public class UniqueIDReadWriteLDAPUserStoreManager extends UniqueIDReadOnlyLDAPU
                                              Map<String, List<String>> claimAttributesToReplace, String profileName)
             throws NotImplementedException, UserStoreException {
 
+        String givenUserID = userID;
         // Get the LDAP Directory context.
         DirContext dirContext = this.connectionSource.getContext();
         DirContext subDirContext = null;
@@ -1164,6 +1183,7 @@ public class UniqueIDReadWriteLDAPUserStoreManager extends UniqueIDReadOnlyLDAPU
 
         NamingEnumeration<SearchResult> returnedResultList = null;
         String returnedUserEntry = "";
+        boolean userEntryResolved = false;
 
         try {
             subDirContext = (DirContext) dirContext.lookup(escapeDNForSearch(userSearchBase));
@@ -1171,10 +1191,16 @@ public class UniqueIDReadWriteLDAPUserStoreManager extends UniqueIDReadOnlyLDAPU
 
             // Assume only one user is returned from the search.
             if (returnedResultList.hasMore()) {
-                returnedUserEntry = returnedResultList.next().getName();
-                handleLdapUserIdAttributeChanges(claimAttributesToReplace, subDirContext, returnedUserEntry);
+                SearchResult userSearchResult = returnedResultList.next();
+                returnedUserEntry = userSearchResult.getName();
+                String updatedUserEntry = handleLdapUserIdAttributeChangesAndGetUserEntry(
+                        claimAttributesToReplace, subDirContext, returnedUserEntry);
+                if (!StringUtils.equals(returnedUserEntry, updatedUserEntry)) {
+                    removeRenamedUserFromUserCache(givenUserID, userSearchResult);
+                    returnedUserEntry = updatedUserEntry;
+                }
             }
-
+            userEntryResolved = true;
         } catch (NamingException e) {
             String errorMessage = "Results could not be retrieved from the directory context for user : " + userID;
 
@@ -1185,6 +1211,11 @@ public class UniqueIDReadWriteLDAPUserStoreManager extends UniqueIDReadOnlyLDAPU
             throw new UserStoreException(errorMessage, e);
         } finally {
             JNDIUtil.closeNamingEnumeration(returnedResultList);
+            if (!userEntryResolved) {
+                // The update stops here, so the contexts are not closed further down.
+                JNDIUtil.closeContext(subDirContext);
+                JNDIUtil.closeContext(dirContext);
+            }
         }
 
         try {
@@ -1242,6 +1273,46 @@ public class UniqueIDReadWriteLDAPUserStoreManager extends UniqueIDReadOnlyLDAPU
                 domainNameFreeUserName.add(UserCoreUtil.removeDomainFromName(attributeValue));
                 newMap.put(LDAPConstants.UID, domainNameFreeUserName);
             }
+        }
+    }
+
+    /**
+     * Handles user ID attribute changes and returns the user entry name to use for the rest of the update.
+     */
+    protected String handleLdapUserIdAttributeChangesAndGetUserEntry(Map<String, ? extends Object> userAttributeValues,
+                                                                     DirContext subDirContext,
+                                                                     String returnedUserEntry)
+            throws NamingException {
+
+        handleLdapUserIdAttributeChanges(userAttributeValues, subDirContext, returnedUserEntry);
+        return returnedUserEntry;
+    }
+
+    /**
+     * Clears the user DN cache and removes the user ID resolver cache entries of a user whose entry was renamed.
+     */
+    void removeRenamedUserFromUserCache(String userID, SearchResult userSearchResult) throws NamingException {
+
+        // The renamed user can be cached under other user name spellings, also on other nodes only.
+        clearUserCache();
+        UserIdResolverCache userIdResolverCache = UserIdResolverCache.getInstance();
+        userIdResolverCache.clearCacheEntry(userID, RESOLVE_USER_NAME_FROM_USER_ID_CACHE_NAME, tenantId);
+        userIdResolverCache.clearCacheEntry(userID, RESOLVE_USER_NAME_FROM_UNIQUE_USER_ID_CACHE_NAME,
+                MultitenantConstants.SUPER_TENANT_ID);
+        Attributes attributes = userSearchResult.getAttributes();
+        if (attributes == null) {
+            return;
+        }
+        Attribute userNameAttribute =
+                attributes.get(realmConfig.getUserStoreProperty(LDAPConstants.USER_NAME_ATTRIBUTE));
+        if (userNameAttribute != null && userNameAttribute.get() instanceof String) {
+            String userName = (String) userNameAttribute.get();
+            removeFromUserCache(userName);
+            String domainQualifiedUserName = UserCoreUtil.addDomainToName(userName, getMyDomainName());
+            userIdResolverCache.clearCacheEntry(domainQualifiedUserName, RESOLVE_USER_ID_FROM_USER_NAME_CACHE_NAME,
+                    tenantId);
+            userIdResolverCache.clearCacheEntry(domainQualifiedUserName,
+                    RESOLVE_USER_UNIQUE_ID_FROM_USER_NAME_CACHE_NAME, MultitenantConstants.SUPER_TENANT_ID);
         }
     }
 
