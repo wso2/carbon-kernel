@@ -27,17 +27,17 @@ import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertTrue;
 
-public class PasswordHashTest {
+public class SelfDescribingPasswordHashTest {
 
     @Test
     public void testFormatAndParse() {
 
-        String formatted = new PasswordHash("PBKDF2", "abc+/=",
-                Collections.singletonMap("pbkdf2.iteration.count", 10000)).format();
+        String formatted = new SelfDescribingPasswordHash("PBKDF2", "abc+/=",
+                Collections.singletonMap("pbkdf2.iteration.count", 10000)).formatAsJson();
 
         assertEquals(formatted, "{\"algorithm\":\"PBKDF2\",\"hash\":\"abc+/=\","
                 + "\"properties\":{\"pbkdf2.iteration.count\":\"10000\"}}");
-        PasswordHash parsed = PasswordHash.parse(formatted);
+        SelfDescribingPasswordHash parsed = SelfDescribingPasswordHash.parse(formatted);
         assertEquals(parsed.getAlgorithm(), "PBKDF2");
         assertEquals(parsed.getHash(), "abc+/=");
         assertEquals(parsed.getProperties(), Collections.singletonMap("pbkdf2.iteration.count", "10000"));
@@ -46,10 +46,10 @@ public class PasswordHashTest {
     @Test
     public void testFormatWithoutProperties() {
 
-        String formatted = new PasswordHash("SHA-256", "abc=", null).format();
+        String formatted = new SelfDescribingPasswordHash("SHA-256", "abc=", null).formatAsJson();
 
         assertEquals(formatted, "{\"algorithm\":\"SHA-256\",\"hash\":\"abc=\"}");
-        assertTrue(PasswordHash.parse(formatted).getProperties().isEmpty());
+        assertTrue(SelfDescribingPasswordHash.parse(formatted).getProperties().isEmpty());
     }
 
     @DataProvider
@@ -61,6 +61,6 @@ public class PasswordHashTest {
     @Test(dataProvider = "notInFormat")
     public void testParseReturnsNullForValuesNotInFormat(String storedValue) {
 
-        assertNull(PasswordHash.parse(storedValue));
+        assertNull(SelfDescribingPasswordHash.parse(storedValue));
     }
 }

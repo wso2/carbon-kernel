@@ -32,7 +32,7 @@ import org.wso2.carbon.user.core.UserRealm;
 import org.wso2.carbon.user.core.UserStoreException;
 import org.wso2.carbon.user.core.common.DefaultRealm;
 import org.wso2.carbon.user.core.config.TestRealmConfigBuilder;
-import org.wso2.carbon.user.core.hash.PasswordHash;
+import org.wso2.carbon.user.core.hash.SelfDescribingPasswordHash;
 import org.wso2.carbon.user.core.util.DatabaseUtil;
 import org.wso2.carbon.utils.Secret;
 import org.wso2.carbon.utils.ServerConstants;
@@ -113,7 +113,7 @@ public class JDBCUserStoreManagerMigrationTest extends BaseTestCase {
         userStoreManager(JDBCRealmConstants.DIGEST_FUNCTION, "SHA-256",
                 UserCoreConstants.RealmConfig.ENABLE_SELF_DESCRIBING_PASSWORD_HASH, "false")
                 .addUser(userName, PASSWORD, null, null, null, false);
-        Assert.assertNull(PasswordHash.parse(storedPassword(userName)));
+        Assert.assertNull(SelfDescribingPasswordHash.parse(storedPassword(userName)));
     }
 
     private String storedPassword(String userName) throws Exception {
@@ -131,7 +131,7 @@ public class JDBCUserStoreManagerMigrationTest extends BaseTestCase {
 
     private static boolean isUpgraded(String storedValue) {
 
-        PasswordHash storedHash = PasswordHash.parse(storedValue);
+        SelfDescribingPasswordHash storedHash = SelfDescribingPasswordHash.parse(storedValue);
         return storedHash != null && "SHA-512".equals(storedHash.getAlgorithm());
     }
 
@@ -169,7 +169,7 @@ public class JDBCUserStoreManagerMigrationTest extends BaseTestCase {
         // Stored with the format on, then signed in after it was turned off.
         userStoreManager().addUser("formatoffuser", PASSWORD, null, null, null, false);
         String storedValue = storedPassword("formatoffuser");
-        Assert.assertNotNull(PasswordHash.parse(storedValue));
+        Assert.assertNotNull(SelfDescribingPasswordHash.parse(storedValue));
 
         JDBCUserStoreManager userStoreManager =
                 userStoreManager(UserCoreConstants.RealmConfig.ENABLE_SELF_DESCRIBING_PASSWORD_HASH, "false");

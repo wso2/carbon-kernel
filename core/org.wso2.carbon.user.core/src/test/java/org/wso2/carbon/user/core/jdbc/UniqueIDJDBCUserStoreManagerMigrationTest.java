@@ -34,7 +34,7 @@ import org.wso2.carbon.user.core.common.DefaultRealm;
 import org.wso2.carbon.user.core.common.LoginIdentifier;
 import org.wso2.carbon.user.core.common.User;
 import org.wso2.carbon.user.core.config.TestRealmConfigBuilder;
-import org.wso2.carbon.user.core.hash.PasswordHash;
+import org.wso2.carbon.user.core.hash.SelfDescribingPasswordHash;
 import org.wso2.carbon.user.core.util.DatabaseUtil;
 import org.wso2.carbon.utils.multitenancy.MultitenantConstants;
 
@@ -121,7 +121,7 @@ public class UniqueIDJDBCUserStoreManagerMigrationTest {
 
     private void assertUpgraded(String userName) throws Exception {
 
-        PasswordHash storedHash = PasswordHash.parse(storedPassword(userName));
+        SelfDescribingPasswordHash storedHash = SelfDescribingPasswordHash.parse(storedPassword(userName));
         Assert.assertNotNull(storedHash, "Not upgraded: " + userName);
         Assert.assertEquals(storedHash.getAlgorithm(), CONFIGURED_ALGORITHM);
     }
@@ -135,7 +135,7 @@ public class UniqueIDJDBCUserStoreManagerMigrationTest {
     @Test
     public void testSignInWithUserNameUpgradesTheHash() throws Exception {
 
-        Assert.assertNull(PasswordHash.parse(storedPassword("byusername")));
+        Assert.assertNull(SelfDescribingPasswordHash.parse(storedPassword("byusername")));
         Assert.assertTrue(userStoreManager.authenticate("byusername", PASSWORD));
         assertUpgraded("byusername");
     }

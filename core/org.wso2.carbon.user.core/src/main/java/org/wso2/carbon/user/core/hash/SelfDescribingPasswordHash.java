@@ -21,6 +21,8 @@ package org.wso2.carbon.user.core.hash;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParseException;
+import org.apache.commons.logging.Log;
+import org.apache.commons.logging.LogFactory;
 
 import java.util.Collections;
 import java.util.HashMap;
@@ -34,7 +36,9 @@ import java.util.Map;
  * {@code properties} is left out when the algorithm has none. This class only parses and formats that value.
  * </p>
  */
-public final class PasswordHash {
+public class SelfDescribingPasswordHash {
+
+    private static final Log log = LogFactory.getLog(SelfDescribingPasswordHash.class);
 
     // HTML escaping is off, so the '=' padding of a base64 value is written as is.
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
@@ -44,11 +48,13 @@ public final class PasswordHash {
     private final Map<String, String> properties;
 
     /**
+     * Creates a password hash with the algorithm and the parameters that produced it.
+     *
      * @param algorithm  Algorithm that produced the hash, e.g. {@code PBKDF2}.
      * @param hash       The hash value.
      * @param properties Parameters of the algorithm, stored as strings. May be null or empty.
      */
-    public PasswordHash(String algorithm, String hash, Map<String, ?> properties) {
+    public SelfDescribingPasswordHash(String algorithm, String hash, Map<String, ?> properties) {
 
         this.algorithm = algorithm;
         this.hash = hash;
@@ -61,26 +67,33 @@ public final class PasswordHash {
     }
 
     /**
+     * Parses a value read from the user store.
+     *
      * @param storedValue Value read from the user store.
      * @return The password hash, or {@code null} if the value is not in this format.
      */
-    public static PasswordHash parse(String storedValue) {
+    public static SelfDescribingPasswordHash parse(String storedValue) {
 
         try {
-            PasswordHash passwordHash = GSON.fromJson(storedValue, PasswordHash.class);
+            SelfDescribingPasswordHash passwordHash = GSON.fromJson(storedValue, SelfDescribingPasswordHash.class);
             if (passwordHash == null || passwordHash.algorithm == null || passwordHash.hash == null) {
                 return null;
             }
             return passwordHash;
         } catch (JsonParseException e) {
+            if (log.isDebugEnabled()) {
+                log.debug("Stored password hash does not record its algorithm and parameters.", e);
+            }
             return null;
         }
     }
 
     /**
-     * @return The value to store.
+     * Formats this hash as single-line JSON, to store in the user store.
+     *
+     * @return The JSON value to store.
      */
-    public String format() {
+    public String formatAsJson() {
 
         return GSON.toJson(this);
     }

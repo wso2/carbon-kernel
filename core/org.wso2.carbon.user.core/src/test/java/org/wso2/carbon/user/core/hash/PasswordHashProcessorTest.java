@@ -77,7 +77,7 @@ public class PasswordHashProcessorTest {
 
         String stored = processor.hashPassword(PASSWORD, SALT);
 
-        assertNull(PasswordHash.parse(stored));
+        assertNull(SelfDescribingPasswordHash.parse(stored));
         assertTrue(processor.validatePassword(PASSWORD, stored, SALT));
     }
 
@@ -86,7 +86,7 @@ public class PasswordHashProcessorTest {
 
         String stored = processor("SHA-256", null, true).hashPassword(PASSWORD, SALT);
 
-        PasswordHash hash = PasswordHash.parse(stored);
+        SelfDescribingPasswordHash hash = SelfDescribingPasswordHash.parse(stored);
         assertNotNull(hash);
         assertEquals(hash.getAlgorithm(), "SHA-256");
         assertEquals(hash.getHash(), processor("SHA-256", null, false).hashPassword(PASSWORD, SALT));
@@ -99,7 +99,7 @@ public class PasswordHashProcessorTest {
         String stored = processor(IteratedHashProviderFactory.ALGORITHM, "{\"iterations\":\"3\"}", true)
                 .hashPassword(PASSWORD, SALT);
 
-        PasswordHash hash = PasswordHash.parse(stored);
+        SelfDescribingPasswordHash hash = SelfDescribingPasswordHash.parse(stored);
         assertNotNull(hash);
         assertEquals(hash.getAlgorithm(), IteratedHashProviderFactory.ALGORITHM);
         assertEquals(hash.getProperties(), Collections.singletonMap("iterations", "3"));
@@ -110,7 +110,8 @@ public class PasswordHashProcessorTest {
 
         String stored = processor(IteratedHashProviderFactory.ALGORITHM, null, true).hashPassword(PASSWORD, SALT);
 
-        assertEquals(PasswordHash.parse(stored).getProperties(), Collections.singletonMap("iterations", "1"));
+        assertEquals(SelfDescribingPasswordHash.parse(stored).getProperties(),
+                Collections.singletonMap("iterations", "1"));
     }
 
     @Test
@@ -161,12 +162,12 @@ public class PasswordHashProcessorTest {
     }
 
     @Test(expectedExceptions = PasswordHashingClientException.class,
-            expectedExceptionsMessageRegExp = "The password hash algorithm UNKNOWN-ALGORITHM is not available.")
+            expectedExceptionsMessageRegExp = "Error occurred while preparing password.")
     public void testUnavailableRecordedAlgorithmIsReported() throws Exception {
 
         // Failing as a wrong password would lock out users over a configuration problem.
         processor("SHA-256", null, true).validatePassword(PASSWORD,
-                new PasswordHash("UNKNOWN-ALGORITHM", "aGFzaA==", null).format(), SALT);
+                new SelfDescribingPasswordHash("UNKNOWN-ALGORITHM", "aGFzaA==", null).formatAsJson(), SALT);
     }
 
     @Test
@@ -250,12 +251,12 @@ public class PasswordHashProcessorTest {
         PasswordHashProcessor processor = processor(null, null, true);
         String stored = processor.hashPassword(PASSWORD, SALT);
 
-        PasswordHash hash = PasswordHash.parse(stored);
+        SelfDescribingPasswordHash hash = SelfDescribingPasswordHash.parse(stored);
         assertNotNull(hash);
         assertEquals(hash.getAlgorithm(), PASSWORD_HASH_METHOD_PLAIN_TEXT);
         assertTrue(processor.validatePassword(PASSWORD, stored, SALT));
         assertFalse(processor.validatePassword("wrong", stored, SALT));
-        assertFalse(processor.isUpgradeRequired(stored));
+        assertFalse(processor.isHashUpgradeRequired(stored));
     }
 
     @Test
@@ -264,10 +265,10 @@ public class PasswordHashProcessorTest {
         PasswordHashProcessor processor =
                 processor(IteratedHashProviderFactory.ALGORITHM, "{\"iterations\":\"3\"}", true);
 
-        assertFalse(processor.isUpgradeRequired(processor.hashPassword(PASSWORD, SALT)));
-        assertTrue(processor.isUpgradeRequired(processor("SHA-256", null, false).hashPassword(PASSWORD, SALT)));
-        assertTrue(processor.isUpgradeRequired(processor("SHA-256", null, true).hashPassword(PASSWORD, SALT)));
-        assertTrue(processor.isUpgradeRequired(processor(IteratedHashProviderFactory.ALGORITHM,
+        assertFalse(processor.isHashUpgradeRequired(processor.hashPassword(PASSWORD, SALT)));
+        assertTrue(processor.isHashUpgradeRequired(processor("SHA-256", null, false).hashPassword(PASSWORD, SALT)));
+        assertTrue(processor.isHashUpgradeRequired(processor("SHA-256", null, true).hashPassword(PASSWORD, SALT)));
+        assertTrue(processor.isHashUpgradeRequired(processor(IteratedHashProviderFactory.ALGORITHM,
                 "{\"iterations\":\"5\"}", true).hashPassword(PASSWORD, SALT)));
     }
 

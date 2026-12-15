@@ -46,7 +46,7 @@ import org.wso2.carbon.user.core.dto.RoleDTO;
 import org.wso2.carbon.user.core.exceptions.HashProviderException;
 import org.wso2.carbon.user.core.exceptions.PasswordHashingException;
 import org.wso2.carbon.user.core.hash.HashProviderFactory;
-import org.wso2.carbon.user.core.hash.PasswordHash;
+import org.wso2.carbon.user.core.hash.SelfDescribingPasswordHash;
 import org.wso2.carbon.user.core.hash.PasswordHashProcessor;
 import org.wso2.carbon.user.core.hybrid.HybridJDBCConstants;
 import org.wso2.carbon.user.core.internal.UserStoreMgtDataHolder;
@@ -3371,7 +3371,7 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
         // A subclass's own scheme (e.g. {SSHA}) can only be verified by its own preparePassword.
         if (!passwordHashProcessor.hasCustomValidator()
                 && (!passwordHashProcessor.isSelfDescribingHashEnabled() || isPreparePasswordOverridden())
-                && PasswordHash.parse(storedPassword) == null) {
+                && SelfDescribingPasswordHash.parse(storedPassword) == null) {
             return storedPassword != null && storedPassword.equals(preparePassword(password, saltValue));
         }
 
@@ -3395,8 +3395,9 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
     protected void migratePasswordHash(Connection dbConnection, String userName, Object credential,
                                        String storedPassword, String saltValue) {
 
-        if (!passwordHashProcessor.isSelfDescribingHashEnabled() || saltValue == null || !Boolean.parseBoolean(
-                realmConfig.getUserStoreProperty(UserCoreConstants.RealmConfig.ENABLE_PASSWORD_HASH_UPGRADE))) {
+        boolean isUpgradeEnabled = Boolean.parseBoolean(
+                realmConfig.getUserStoreProperty(UserCoreConstants.RealmConfig.ENABLE_PASSWORD_HASH_UPGRADE));
+        if (!passwordHashProcessor.isSelfDescribingHashEnabled() || !isUpgradeEnabled || saltValue == null) {
             return;
         }
         String sqlStmt = isCaseSensitiveUsername()
@@ -3405,7 +3406,7 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
                         JDBCCaseInsensitiveConstants.UPDATE_USER_PASSWORD_HASH_CASE_INSENSITIVE);
         try {
             if (isReadOnly() || isPreparePasswordOverridden()
-                    || !passwordHashProcessor.isUpgradeRequired(storedPassword)) {
+                    || !passwordHashProcessor.isHashUpgradeRequired(storedPassword)) {
                 return;
             }
             try (PreparedStatement prepStmt = dbConnection.prepareStatement(sqlStmt)) {
@@ -3431,7 +3432,9 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
     }
 
     /**
-     * @return true if a subclass stores passwords its own way by overriding preparePassword(Object, String).
+     * Checks whether a subclass stores passwords its own way by overriding preparePassword(Object, String).
+     *
+     * @return True if a subclass overrides preparePassword(Object, String).
      */
     private boolean isPreparePasswordOverridden() {
 
