@@ -149,18 +149,6 @@ public class PasswordHashProcessorTest {
         assertFalse(changed.validatePassword(PASSWORD, stored, "other-salt"));
     }
 
-    @Test
-    public void testDisabledVerifiesSelfDescribingHash() throws Exception {
-
-        // Stored with the format on, then verified after it was turned off and the algorithm changed.
-        String stored = processor("SHA-256", null, true).hashPassword(PASSWORD, SALT);
-        PasswordHashProcessor disabled =
-                processor(IteratedHashProviderFactory.ALGORITHM, "{\"iterations\":\"3\"}", false);
-
-        assertTrue(disabled.validatePassword(PASSWORD, stored, SALT));
-        assertFalse(disabled.validatePassword("wrong", stored, SALT));
-    }
-
     @Test(expectedExceptions = PasswordHashingClientException.class,
             expectedExceptionsMessageRegExp = "Error occurred while preparing password.")
     public void testUnavailableRecordedAlgorithmIsReported() throws Exception {
@@ -239,6 +227,24 @@ public class PasswordHashProcessorTest {
                 .hashPassword(PASSWORD, SALT);
         PasswordHashProcessor processor = legacyProcessor(IteratedHashProviderFactory.ALGORITHM,
                 "{\"iterations\":\"5\"}", "{\"iterations\":\"3\"}");
+
+        assertTrue(processor.validatePassword(PASSWORD, plainHash, SALT));
+        assertFalse(processor.validatePassword("wrong", plainHash, SALT));
+    }
+
+    @Test
+    public void testValueNotInFormatVerifiesWithLegacyParametersWithoutLegacyDigest() throws Exception {
+
+        // Stored with non-default parameters before the format; only the parameters have changed since.
+        String plainHash = processor(IteratedHashProviderFactory.ALGORITHM, "{\"iterations\":\"3\"}", false)
+                .hashPassword(PASSWORD, SALT);
+
+        Map<String, String> config = new HashMap<>();
+        config.put(PASSWORD_HASH_DIGEST_FUNCTION, IteratedHashProviderFactory.ALGORITHM);
+        config.put(PASSWORD_HASH_ALGORITHM_PROPERTIES, "{\"iterations\":\"5\"}");
+        config.put(ENABLE_SELF_DESCRIBING_PASSWORD_HASH, "true");
+        config.put(LEGACY_PASSWORD_HASH_ALGORITHM_PROPERTIES, "{\"iterations\":\"3\"}");
+        PasswordHashProcessor processor = new PasswordHashProcessor(config);
 
         assertTrue(processor.validatePassword(PASSWORD, plainHash, SALT));
         assertFalse(processor.validatePassword("wrong", plainHash, SALT));

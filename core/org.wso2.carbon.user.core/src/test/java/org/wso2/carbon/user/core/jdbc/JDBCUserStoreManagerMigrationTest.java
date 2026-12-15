@@ -164,21 +164,6 @@ public class JDBCUserStoreManagerMigrationTest extends BaseTestCase {
     }
 
     @Test
-    public void testSelfDescribingHashVerifiesWithTheFormatOff() throws Exception {
-
-        // Stored with the format on, then signed in after it was turned off.
-        userStoreManager().addUser("formatoffuser", PASSWORD, null, null, null, false);
-        String storedValue = storedPassword("formatoffuser");
-        Assert.assertNotNull(SelfDescribingPasswordHash.parse(storedValue));
-
-        JDBCUserStoreManager userStoreManager =
-                userStoreManager(UserCoreConstants.RealmConfig.ENABLE_SELF_DESCRIBING_PASSWORD_HASH, "false");
-        Assert.assertTrue(userStoreManager.authenticate("formatoffuser", PASSWORD));
-        Assert.assertFalse(userStoreManager.authenticate("formatoffuser", "WrongPassword123"));
-        Assert.assertEquals(storedPassword("formatoffuser"), storedValue);
-    }
-
-    @Test
     public void testOwnSchemeOfSubclassIsVerifiedAndNotUpgraded() throws Exception {
 
         // A subclass that stores passwords its own way, with the format and the upgrade on.

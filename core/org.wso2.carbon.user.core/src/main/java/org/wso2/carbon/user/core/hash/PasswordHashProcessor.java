@@ -204,23 +204,52 @@ public class PasswordHashProcessor {
         if (hashedPassword == null) {
             return false;
         }
-        // A self-describing hash is verified with the algorithm it records, even with the format turned off.
-        SelfDescribingPasswordHash storedHash = SelfDescribingPasswordHash.parse(hashedPassword);
-        if (storedHash == null && !isSelfDescribingHashEnabled()) {
+        if (!isSelfDescribingHashEnabled()) {
             return validateHash(password, hashedPassword, saltValue);
         }
+
+        SelfDescribingPasswordHash storedHash = SelfDescribingPasswordHash.parse(hashedPassword);
+
         if (storedHash == null) {
-            // A value stored before the format is a hash of the legacy algorithm, or else the configured one.
-            String legacyDigest = hashConfigProperties.get(LEGACY_PASSWORD_HASH_DIGEST_FUNCTION);
-            String legacyProperties = hashConfigProperties.get(LEGACY_PASSWORD_HASH_ALGORITHM_PROPERTIES);
-            if (StringUtils.isBlank(legacyDigest) || (StringUtils.isBlank(legacyProperties)
-                    && legacyDigest.equals(hashConfigProperties.get(PASSWORD_HASH_DIGEST_FUNCTION)))) {
-                return validateHash(password, hashedPassword, saltValue);
-            }
-            storedHash = new SelfDescribingPasswordHash(legacyDigest, hashedPassword,
-                    new Gson().fromJson(legacyProperties, new TypeToken<Map<String, String>>() { }.getType()));
+            return validateLegacyHash(password, hashedPassword, saltValue);
         }
-        return getProcessorForHash(storedHash).validateHash(password, storedHash.getHash(), saltValue);
+
+        // A self-describing hash is verified with the algorithm and parameters it records.
+        PasswordHashProcessor processor = getProcessorForHash(storedHash);
+        return processor.validateHash(password, storedHash.getHash(), saltValue);
+    }
+
+    /**
+     * Validates a password against a hash stored before the format, with the legacy algorithm or the configured one.
+     *
+     * @param password       The password to validate.
+     * @param hashedPassword The stored hash.
+     * @param saltValue      The salt used during hashing.
+     * @return True if the password is valid, false otherwise.
+     * @throws PasswordHashingException If the password cannot be hashed.
+     */
+    private boolean validateLegacyHash(Object password, String hashedPassword, String saltValue)
+            throws PasswordHashingException {
+
+        // Without a legacy algorithm, the legacy parameters apply to the configured algorithm.
+        String currentDigest = hashConfigProperties.get(PASSWORD_HASH_DIGEST_FUNCTION);
+        String legacyDigest = StringUtils.defaultIfBlank(
+                hashConfigProperties.get(LEGACY_PASSWORD_HASH_DIGEST_FUNCTION), currentDigest);
+        String legacyProperties = hashConfigProperties.get(LEGACY_PASSWORD_HASH_ALGORITHM_PROPERTIES);
+        boolean isLegacyDigestSet = StringUtils.isNotBlank(legacyDigest);
+        boolean isLegacySameAsCurrent = StringUtils.isBlank(legacyProperties)
+                && StringUtils.equals(legacyDigest, currentDigest);
+        // Without legacy settings that differ from the current ones, use the current config.
+        if (!isLegacyDigestSet || isLegacySameAsCurrent) {
+            return validateHash(password, hashedPassword, saltValue);
+        }
+
+        Map<String, String> legacyParameters = new Gson().fromJson(legacyProperties,
+                new TypeToken<Map<String, String>>() { }.getType());
+        SelfDescribingPasswordHash legacyHash =
+                new SelfDescribingPasswordHash(legacyDigest, hashedPassword, legacyParameters);
+        PasswordHashProcessor processor = getProcessorForHash(legacyHash);
+        return processor.validateHash(password, legacyHash.getHash(), saltValue);
     }
 
     private boolean validateHash(Object password, String hashedPassword, String saltValue)

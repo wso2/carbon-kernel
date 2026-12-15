@@ -46,7 +46,6 @@ import org.wso2.carbon.user.core.dto.RoleDTO;
 import org.wso2.carbon.user.core.exceptions.HashProviderException;
 import org.wso2.carbon.user.core.exceptions.PasswordHashingException;
 import org.wso2.carbon.user.core.hash.HashProviderFactory;
-import org.wso2.carbon.user.core.hash.SelfDescribingPasswordHash;
 import org.wso2.carbon.user.core.hash.PasswordHashProcessor;
 import org.wso2.carbon.user.core.hybrid.HybridJDBCConstants;
 import org.wso2.carbon.user.core.internal.UserStoreMgtDataHolder;
@@ -3367,11 +3366,9 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
             throw new UserStoreException("PasswordHashProcessor is not initialized.");
         }
 
-        // A self-describing hash is verified with the algorithm it records, so the processor validates it.
-        // A subclass's own scheme (e.g. {SSHA}) can only be verified by its own preparePassword.
+        // A subclass's own scheme (e.g. {SSHA}) is verified by its own preparePassword, not by the processor.
         if (!passwordHashProcessor.hasCustomValidator()
-                && (!passwordHashProcessor.isSelfDescribingHashEnabled() || isPreparePasswordOverridden())
-                && SelfDescribingPasswordHash.parse(storedPassword) == null) {
+                && (!passwordHashProcessor.isSelfDescribingHashEnabled() || isPreparePasswordOverridden())) {
             return storedPassword != null && storedPassword.equals(preparePassword(password, saltValue));
         }
 
