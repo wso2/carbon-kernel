@@ -235,12 +235,14 @@ public class PasswordHashProcessor {
         String currentDigest = hashConfigProperties.get(PASSWORD_HASH_DIGEST_FUNCTION);
         String legacyDigest = StringUtils.defaultIfBlank(
                 hashConfigProperties.get(LEGACY_PASSWORD_HASH_DIGEST_FUNCTION), currentDigest);
+        if (StringUtils.isBlank(legacyDigest)) {
+            return validateHash(password, hashedPassword, saltValue);
+        }
+
+        // Same algorithm and no legacy parameters.
         String legacyProperties = hashConfigProperties.get(LEGACY_PASSWORD_HASH_ALGORITHM_PROPERTIES);
-        boolean isLegacyDigestSet = StringUtils.isNotBlank(legacyDigest);
-        boolean isLegacySameAsCurrent = StringUtils.isBlank(legacyProperties)
-                && StringUtils.equals(legacyDigest, currentDigest);
-        // Without legacy settings that differ from the current ones, use the current config.
-        if (!isLegacyDigestSet || isLegacySameAsCurrent) {
+        boolean isSameAlgorithm = legacyDigest.equals(currentDigest);
+        if (isSameAlgorithm && StringUtils.isBlank(legacyProperties)) {
             return validateHash(password, hashedPassword, saltValue);
         }
 
@@ -248,8 +250,7 @@ public class PasswordHashProcessor {
                 new TypeToken<Map<String, String>>() { }.getType());
         SelfDescribingPasswordHash legacyHash =
                 new SelfDescribingPasswordHash(legacyDigest, hashedPassword, legacyParameters);
-        PasswordHashProcessor processor = getProcessorForHash(legacyHash);
-        return processor.validateHash(password, legacyHash.getHash(), saltValue);
+        return getProcessorForHash(legacyHash).validateHash(password, hashedPassword, saltValue);
     }
 
     private boolean validateHash(Object password, String hashedPassword, String saltValue)
@@ -272,13 +273,16 @@ public class PasswordHashProcessor {
     }
 
     /**
-     * @param storedValue Value read from the user store.
-     * @return true if the value was not made with the configured algorithm and parameters.
+     * Checks whether a hashed password was hashed with the configured algorithm and parameters.
+     *
+     * @param hashedPassword The hashed password.
+     * @return True if the hashed password is in the self-describing format and records the
+     *         configured algorithm and parameters.
      */
-    public boolean isHashUpgradeRequired(String storedValue) {
+    public boolean isHashedWithCurrentConfig(String hashedPassword) {
 
-        SelfDescribingPasswordHash storedHash = SelfDescribingPasswordHash.parse(storedValue);
-        return storedHash == null || !isHashedWithCurrentConfig(storedHash);
+        SelfDescribingPasswordHash storedHash = SelfDescribingPasswordHash.parse(hashedPassword);
+        return storedHash != null && isHashedWithCurrentConfig(storedHash);
     }
 
     /**

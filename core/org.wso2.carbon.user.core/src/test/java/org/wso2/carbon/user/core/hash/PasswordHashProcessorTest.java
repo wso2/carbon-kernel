@@ -262,19 +262,21 @@ public class PasswordHashProcessorTest {
         assertEquals(hash.getAlgorithm(), PASSWORD_HASH_METHOD_PLAIN_TEXT);
         assertTrue(processor.validatePassword(PASSWORD, stored, SALT));
         assertFalse(processor.validatePassword("wrong", stored, SALT));
-        assertFalse(processor.isHashUpgradeRequired(stored));
+        assertTrue(processor.isHashedWithCurrentConfig(stored));
     }
 
     @Test
-    public void testIsUpgradeRequired() throws Exception {
+    public void testIsHashedWithCurrentConfig() throws Exception {
 
         PasswordHashProcessor processor =
                 processor(IteratedHashProviderFactory.ALGORITHM, "{\"iterations\":\"3\"}", true);
 
-        assertFalse(processor.isHashUpgradeRequired(processor.hashPassword(PASSWORD, SALT)));
-        assertTrue(processor.isHashUpgradeRequired(processor("SHA-256", null, false).hashPassword(PASSWORD, SALT)));
-        assertTrue(processor.isHashUpgradeRequired(processor("SHA-256", null, true).hashPassword(PASSWORD, SALT)));
-        assertTrue(processor.isHashUpgradeRequired(processor(IteratedHashProviderFactory.ALGORITHM,
+        assertTrue(processor.isHashedWithCurrentConfig(processor.hashPassword(PASSWORD, SALT)));
+        assertFalse(processor.isHashedWithCurrentConfig(
+                processor("SHA-256", null, false).hashPassword(PASSWORD, SALT)));
+        assertFalse(processor.isHashedWithCurrentConfig(
+                processor("SHA-256", null, true).hashPassword(PASSWORD, SALT)));
+        assertFalse(processor.isHashedWithCurrentConfig(processor(IteratedHashProviderFactory.ALGORITHM,
                 "{\"iterations\":\"5\"}", true).hashPassword(PASSWORD, SALT)));
     }
 

@@ -164,16 +164,18 @@ public class JDBCUserStoreManagerMigrationTest extends BaseTestCase {
     }
 
     @Test
-    public void testOwnSchemeOfSubclassIsVerifiedAndNotUpgraded() throws Exception {
+    public void testOwnSchemeOfSubclassIsVerifiedAndUpgraded() throws Exception {
 
-        // A subclass that stores passwords its own way, with the format and the upgrade on.
+        // A subclass that stored passwords its own way verifies them through the legacy hook.
         JDBCUserStoreManager userStoreManager = new JDBCUserStoreManager(dataSource, realmConfig(),
                 MultitenantConstants.SUPER_TENANT_ID, false) {
             @Override
-            protected String preparePassword(Object password, String saltValue) throws UserStoreException {
+            protected boolean validateLegacyPassword(Object password, String storedPassword, String saltValue)
+                    throws UserStoreException {
 
                 try {
-                    return "{TEST}" + new String(Secret.getSecret(password).getChars()) + saltValue;
+                    return storedPassword.equals(
+                            "{TEST}" + new String(Secret.getSecret(password).getChars()) + saltValue);
                 } catch (UnsupportedSecretTypeException e) {
                     throw new UserStoreException(e);
                 }
@@ -187,11 +189,13 @@ public class JDBCUserStoreManagerMigrationTest extends BaseTestCase {
             statement.setString(2, "ownschemeuser");
             statement.executeUpdate();
         }
-        String storedValue = storedPassword("ownschemeuser");
 
-        Assert.assertTrue(userStoreManager.doAuthenticate("ownschemeuser", PASSWORD));
         Assert.assertFalse(userStoreManager.doAuthenticate("ownschemeuser", "WrongPassword123"));
-        Assert.assertEquals(storedPassword("ownschemeuser"), storedValue);
+        Assert.assertTrue(userStoreManager.doAuthenticate("ownschemeuser", PASSWORD));
+        Assert.assertTrue(isUpgraded(storedPassword("ownschemeuser")));
+
+        // The upgraded hash verifies with the processor.
+        Assert.assertTrue(userStoreManager.doAuthenticate("ownschemeuser", PASSWORD));
     }
 
     @Test

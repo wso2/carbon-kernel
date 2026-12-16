@@ -38,7 +38,7 @@ import java.util.Map;
  */
 public class SelfDescribingPasswordHash {
 
-    private static final Log log = LogFactory.getLog(SelfDescribingPasswordHash.class);
+    private static final Log LOG = LogFactory.getLog(SelfDescribingPasswordHash.class);
 
     // HTML escaping is off, so the '=' padding of a base64 value is written as is.
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
@@ -81,8 +81,8 @@ public class SelfDescribingPasswordHash {
             }
             return passwordHash;
         } catch (JsonParseException e) {
-            if (log.isDebugEnabled()) {
-                log.debug("Stored password hash does not record its algorithm and parameters.", e);
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("Stored password hash does not record its algorithm and parameters.", e);
             }
             return null;
         }

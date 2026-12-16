@@ -47,6 +47,7 @@ import org.wso2.carbon.user.core.exceptions.HashProviderException;
 import org.wso2.carbon.user.core.exceptions.PasswordHashingException;
 import org.wso2.carbon.user.core.hash.HashProviderFactory;
 import org.wso2.carbon.user.core.hash.PasswordHashProcessor;
+import org.wso2.carbon.user.core.hash.SelfDescribingPasswordHash;
 import org.wso2.carbon.user.core.hybrid.HybridJDBCConstants;
 import org.wso2.carbon.user.core.internal.UserStoreMgtDataHolder;
 import org.wso2.carbon.user.core.jdbc.caseinsensitive.JDBCCaseInsensitiveConstants;
@@ -3365,12 +3366,47 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
         if (passwordHashProcessor == null) {
             throw new UserStoreException("PasswordHashProcessor is not initialized.");
         }
-
-        // A subclass's own scheme (e.g. {SSHA}) is verified by its own preparePassword, not by the processor.
-        if (!passwordHashProcessor.hasCustomValidator()
-                && (!passwordHashProcessor.isSelfDescribingHashEnabled() || isPreparePasswordOverridden())) {
-            return storedPassword != null && storedPassword.equals(preparePassword(password, saltValue));
+        if (storedPassword == null) {
+            return false;
         }
+
+        // Feature off: verify as before.
+        if (!passwordHashProcessor.isSelfDescribingHashEnabled()) {
+            if (passwordHashProcessor.hasCustomValidator()) {
+                return validateWithProcessor(password, storedPassword, saltValue);
+            }
+            return storedPassword.equals(preparePassword(password, saltValue));
+        }
+
+        // Feature on, self-describing value: verify with the algorithm and parameters it records.
+        if (SelfDescribingPasswordHash.parse(storedPassword) != null) {
+            return validateWithProcessor(password, storedPassword, saltValue);
+        }
+
+        // Feature on, value stored before the format: verify it as a legacy value.
+        return validateLegacyPassword(password, storedPassword, saltValue);
+    }
+
+    /**
+     * Validates a password against a value stored before EnableSelfDescribingPasswordHash was turned on.
+     * By default it uses LegacyPasswordDigest and LegacyHashAlgorithmProperties, or the configured algorithm.
+     * A user store that stored passwords in its own scheme (e.g. by overriding preparePassword) overrides
+     * this method to verify those values.
+     *
+     * @param password       The password to validate.
+     * @param storedPassword The value stored before the format was turned on.
+     * @param saltValue      The stored salt.
+     * @return True if the password is valid, false otherwise.
+     * @throws UserStoreException If an error occurs during the validation process.
+     */
+    protected boolean validateLegacyPassword(Object password, String storedPassword, String saltValue)
+            throws UserStoreException {
+
+        return validateWithProcessor(password, storedPassword, saltValue);
+    }
+
+    private boolean validateWithProcessor(Object password, String storedPassword, String saltValue)
+            throws UserStoreException {
 
         try {
             return passwordHashProcessor.validatePassword(password, storedPassword, saltValue);
@@ -3402,8 +3438,7 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
                 : realmConfig.getUserStoreProperty(
                         JDBCCaseInsensitiveConstants.UPDATE_USER_PASSWORD_HASH_CASE_INSENSITIVE);
         try {
-            if (isReadOnly() || isPreparePasswordOverridden()
-                    || !passwordHashProcessor.isHashUpgradeRequired(storedPassword)) {
+            if (isReadOnly() || passwordHashProcessor.isHashedWithCurrentConfig(storedPassword)) {
                 return;
             }
             try (PreparedStatement prepStmt = dbConnection.prepareStatement(sqlStmt)) {
@@ -3426,24 +3461,6 @@ public class JDBCUserStoreManager extends AbstractUserStoreManager {
                 log.debug("Could not upgrade the password hash of user: " + userName, e);
             }
         }
-    }
-
-    /**
-     * Checks whether a subclass stores passwords its own way by overriding preparePassword(Object, String).
-     *
-     * @return True if a subclass overrides preparePassword(Object, String).
-     */
-    private boolean isPreparePasswordOverridden() {
-
-        for (Class<?> type = getClass(); type != JDBCUserStoreManager.class; type = type.getSuperclass()) {
-            try {
-                type.getDeclaredMethod("preparePassword", Object.class, String.class);
-                return true;
-            } catch (NoSuchMethodException e) {
-                // Not declared at this level; check the parent.
-            }
-        }
-        return false;
     }
 
     /**
