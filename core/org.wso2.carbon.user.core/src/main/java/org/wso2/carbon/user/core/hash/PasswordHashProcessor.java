@@ -20,6 +20,7 @@ package org.wso2.carbon.user.core.hash;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
+import com.google.gson.reflect.TypeToken;
 import org.apache.axiom.om.util.Base64;
 import org.apache.commons.lang.StringUtils;
 import org.wso2.carbon.user.core.exceptions.HashProviderException;
@@ -30,12 +31,16 @@ import org.wso2.carbon.user.core.internal.UserStoreMgtDataHolder;
 import org.wso2.carbon.utils.Secret;
 import org.wso2.carbon.utils.UnsupportedSecretTypeException;
 
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 
+import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.ENABLE_SELF_DESCRIBING_PASSWORD_HASH;
+import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.LEGACY_PASSWORD_HASH_ALGORITHM_PROPERTIES;
+import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.LEGACY_PASSWORD_HASH_DIGEST_FUNCTION;
 import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.PASSWORD_HASH_ALGORITHM_PROPERTIES;
 import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.PASSWORD_HASH_DIGEST_FUNCTION;
 import static org.wso2.carbon.user.core.UserCoreConstants.RealmConfig.PASSWORD_HASH_METHOD_PLAIN_TEXT;
@@ -75,10 +80,28 @@ public class PasswordHashProcessor {
      *
      * @param password  The password object to be hashed (can be a char[], String, etc.).
      * @param saltValue Optional salt value to use during hashing.
-     * @return Base64-encoded hashed password string.
+     * @return Base64-encoded hashed password string, in the {@link SelfDescribingPasswordHash} format if
+     * {@code EnableSelfDescribingPasswordHash} is true.
      * @throws PasswordHashingException If hashing fails due to an unsupported type, algorithm error, or config error.
      */
     public String hashPassword(Object password, String saltValue) throws PasswordHashingException {
+
+        String hash = calculateHash(password, saltValue);
+        if (!isSelfDescribingHashEnabled()) {
+            return hash;
+        }
+        return createSelfDescribingHash(hash).formatAsJson();
+    }
+
+    /**
+     * @return true if new hashes are stored with the algorithm and parameters that produced them.
+     */
+    public boolean isSelfDescribingHashEnabled() {
+
+        return Boolean.parseBoolean(hashConfigProperties.get(ENABLE_SELF_DESCRIBING_PASSWORD_HASH));
+    }
+
+    private String calculateHash(Object password, String saltValue) throws PasswordHashingException {
 
         Secret credentialObj = getSecret(password);
         try {
@@ -112,11 +135,13 @@ public class PasswordHashProcessor {
             if (digestFunction.equals(PASSWORD_HASH_METHOD_PLAIN_TEXT)) {
                 return new String(credentialObj.getChars());
             } else {
-                if (saltValue != null) {
-                    credentialObj.addChars(saltValue.toCharArray());
-                }
+                // The salt is digested after the password, so the caller's password is left unchanged.
                 MessageDigest messageDigest = MessageDigest.getInstance(digestFunction);
-                byte[] byteValue = messageDigest.digest(credentialObj.getBytes());
+                messageDigest.update(credentialObj.getBytes());
+                if (saltValue != null) {
+                    messageDigest.update(saltValue.getBytes(StandardCharsets.UTF_8));
+                }
+                byte[] byteValue = messageDigest.digest();
                 return Base64.encode(byteValue);
             }
         } catch (NoSuchAlgorithmException e) {
@@ -179,6 +204,58 @@ public class PasswordHashProcessor {
         if (hashedPassword == null) {
             return false;
         }
+        if (!isSelfDescribingHashEnabled()) {
+            return validateHash(password, hashedPassword, saltValue);
+        }
+
+        SelfDescribingPasswordHash storedHash = SelfDescribingPasswordHash.parse(hashedPassword);
+
+        if (storedHash == null) {
+            return validateLegacyHash(password, hashedPassword, saltValue);
+        }
+
+        // A self-describing hash is verified with the algorithm and parameters it records.
+        PasswordHashProcessor processor = getProcessorForHash(storedHash);
+        return processor.validateHash(password, storedHash.getHash(), saltValue);
+    }
+
+    /**
+     * Validates a password against a hash stored before the format, with the legacy algorithm or the configured one.
+     *
+     * @param password       The password to validate.
+     * @param hashedPassword The stored hash.
+     * @param saltValue      The salt used during hashing.
+     * @return True if the password is valid, false otherwise.
+     * @throws PasswordHashingException If the password cannot be hashed.
+     */
+    private boolean validateLegacyHash(Object password, String hashedPassword, String saltValue)
+            throws PasswordHashingException {
+
+        // Without a legacy algorithm, the legacy parameters apply to the configured algorithm.
+        String currentDigest = hashConfigProperties.get(PASSWORD_HASH_DIGEST_FUNCTION);
+        String legacyDigest = StringUtils.defaultIfBlank(
+                hashConfigProperties.get(LEGACY_PASSWORD_HASH_DIGEST_FUNCTION), currentDigest);
+        if (StringUtils.isBlank(legacyDigest)) {
+            return validateHash(password, hashedPassword, saltValue);
+        }
+
+        // Same algorithm and no legacy parameters.
+        String legacyProperties = hashConfigProperties.get(LEGACY_PASSWORD_HASH_ALGORITHM_PROPERTIES);
+        boolean isSameAlgorithm = legacyDigest.equals(currentDigest);
+        if (isSameAlgorithm && StringUtils.isBlank(legacyProperties)) {
+            return validateHash(password, hashedPassword, saltValue);
+        }
+
+        Map<String, String> legacyParameters = new Gson().fromJson(legacyProperties,
+                new TypeToken<Map<String, String>>() { }.getType());
+        SelfDescribingPasswordHash legacyHash =
+                new SelfDescribingPasswordHash(legacyDigest, hashedPassword, legacyParameters);
+        return getProcessorForHash(legacyHash).validateHash(password, hashedPassword, saltValue);
+    }
+
+    private boolean validateHash(Object password, String hashedPassword, String saltValue)
+            throws PasswordHashingException {
+
         Secret credentialObj = getSecret(password);
         try {
             String digestFunction = hashConfigProperties.get(PASSWORD_HASH_DIGEST_FUNCTION);
@@ -188,11 +265,71 @@ public class PasswordHashProcessor {
             if (hashProvider != null && hashProvider.supportsValidateHash()) {
                 return validatePasswordWithProvider(credentialObj, hashedPassword, saltValue);
             } else {
-                return hashedPassword.equals(hashPassword(password, saltValue));
+                return hashedPassword.equals(calculateHash(password, saltValue));
             }
         } finally {
             credentialObj.clear();
         }
+    }
+
+    /**
+     * Checks whether a hashed password was hashed with the configured algorithm and parameters.
+     *
+     * @param hashedPassword The hashed password.
+     * @return True if the hashed password is in the self-describing format and records the
+     *         configured algorithm and parameters.
+     */
+    public boolean isHashedWithCurrentConfig(String hashedPassword) {
+
+        SelfDescribingPasswordHash storedHash = SelfDescribingPasswordHash.parse(hashedPassword);
+        return storedHash != null && isHashedWithCurrentConfig(storedHash);
+    }
+
+    /**
+     * Checks whether the stored hash was made with the configured algorithm and parameters.
+     *
+     * @param storedHash The stored hash.
+     * @return True if the stored hash was made with the configured algorithm and parameters.
+     */
+    private boolean isHashedWithCurrentConfig(SelfDescribingPasswordHash storedHash) {
+
+        SelfDescribingPasswordHash configured = createSelfDescribingHash(storedHash.getHash());
+        return StringUtils.equals(configured.getAlgorithm(), storedHash.getAlgorithm())
+                && configured.getProperties().equals(storedHash.getProperties());
+    }
+
+    /**
+     * Returns this processor if the stored hash was made with the configured algorithm and parameters.
+     * Otherwise, returns a processor built from the algorithm and parameters the stored hash records.
+     *
+     * @param storedHash The stored hash to verify.
+     * @return The processor that can verify the stored hash.
+     * @throws PasswordHashingException If the processor for the recorded algorithm cannot be created.
+     */
+    private PasswordHashProcessor getProcessorForHash(SelfDescribingPasswordHash storedHash)
+            throws PasswordHashingException {
+
+        if (isHashedWithCurrentConfig(storedHash)) {
+            return this;
+        }
+        Map<String, String> recordedConfig = new HashMap<>();
+        recordedConfig.put(PASSWORD_HASH_DIGEST_FUNCTION, storedHash.getAlgorithm());
+        recordedConfig.put(PASSWORD_HASH_ALGORITHM_PROPERTIES, new Gson().toJson(storedHash.getProperties()));
+        return new PasswordHashProcessor(recordedConfig);
+    }
+
+    /**
+     * Creates a self-describing hash with the configured algorithm and the provider's parameters.
+     *
+     * @param hash The hash value.
+     * @return The self-describing hash.
+     */
+    private SelfDescribingPasswordHash createSelfDescribingHash(String hash) {
+
+        String algorithm = StringUtils.defaultIfBlank(hashConfigProperties.get(PASSWORD_HASH_DIGEST_FUNCTION),
+                PASSWORD_HASH_METHOD_PLAIN_TEXT);
+        Map<String, Object> parameters = hashProvider == null ? null : hashProvider.getParameters();
+        return new SelfDescribingPasswordHash(algorithm, hash, parameters);
     }
 
     /**
