@@ -11395,6 +11395,57 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
         return filteredUsers;
     }
 
+    /**
+     * Get the usernames of a user store domain that match the given condition, without invoking the user operation
+     * event listeners or building each user.
+     *
+     * @param condition   Condition to filter the users with.
+     * @param domain      User store domain. The primary domain if empty.
+     * @param profileName Profile name. The default profile if empty.
+     * @param limit       Maximum number of usernames to return.
+     * @param offset      Offset of the first username to return.
+     * @return Usernames that match the condition, qualified with the domain for a secondary user store.
+     * @throws UserStoreException If an error occurred while listing the usernames.
+     */
+    public List<String> getUsernameList(Condition condition, String domain, String profileName, int limit,
+                                        int offset) throws UserStoreException {
+
+        validateCondition(condition);
+        if (StringUtils.isEmpty(domain)) {
+            domain = UserCoreConstants.PRIMARY_DEFAULT_DOMAIN_NAME;
+        }
+        if (StringUtils.isEmpty(profileName)) {
+            profileName = UserCoreConstants.DEFAULT_PROFILE;
+        }
+        // A secondary user store manager is held by the primary one, not by itself.
+        UserStoreManager secManager = domain.equalsIgnoreCase(getMyDomainName()) ? this :
+                getSecondaryUserStoreManager(domain);
+        if (!(secManager instanceof AbstractUserStoreManager)) {
+            return new ArrayList<>();
+        }
+        if (isUniqueUserIdEnabled(secManager)) {
+            return ((AbstractUserStoreManager) secManager).doGetUsernameList(condition, profileName, limit, offset);
+        }
+        return Arrays.asList(((AbstractUserStoreManager) secManager)
+                .doGetUserList(condition, profileName, limit, offset, null, null).getUsers());
+    }
+
+    /**
+     * Get the usernames that match the condition.
+     *
+     * @param condition   Condition.
+     * @param profileName Profile name.
+     * @param limit       Limit.
+     * @param offset      Offset.
+     * @return Usernames that match the condition.
+     * @throws UserStoreException If an error occurred while listing the usernames based on the condition.
+     */
+    protected List<String> doGetUsernameList(Condition condition, String profileName, int limit, int offset)
+            throws UserStoreException {
+
+        return doGetUsernameListWithID(condition, profileName, limit, offset, null, null).getUsers();
+    }
+
     protected PaginatedSearchResult doGetUserList(Condition condition, String profileName, int limit, int offset,
                                                   String sortBy, String sortOrder) throws UserStoreException {
 
