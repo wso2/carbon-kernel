@@ -17351,6 +17351,17 @@ public abstract class AbstractUserStoreManager implements PaginatedUserStoreMana
                 hasNonIdentityClaimFilterConditions = true;
             }
 
+            // Let the listeners count the users when the filters have only identity claims.
+            if (secondaryUserStoreManager != null && !hasNonIdentityClaimFilterConditions) {
+                for (UserOperationEventListener listener : UMListenerServiceComponent
+                        .getUserOperationEventListeners()) {
+                    int usersCount = listener.doPreGetUsersCount(getDuplicateCondition(duplicateCondition), domain,
+                            secondaryUserStoreManager, limit, offset);
+                    if (usersCount >= 0) {
+                        return usersCount;
+                    }
+                }
+            }
             // Call the listeners to get the filtered users from relevant identity store.
             if (secondaryUserStoreManager != null) {
                 handlePreGetUserListWithIdentityClaims(duplicateCondition, domain, profileName, limit, offset, null,

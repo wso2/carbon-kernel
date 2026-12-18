@@ -24,11 +24,17 @@ import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
 import org.wso2.carbon.base.MultitenantConstants;
 import org.wso2.carbon.context.PrivilegedCarbonContext;
+import org.wso2.carbon.user.api.ClaimMapping;
 import org.wso2.carbon.user.api.RealmConfiguration;
 import org.wso2.carbon.user.core.UserCoreConstants;
 import org.wso2.carbon.user.core.UserStoreException;
 import org.wso2.carbon.user.core.UserStoreManager;
+import org.wso2.carbon.user.core.claim.ClaimManager;
+import org.wso2.carbon.user.core.common.AbstractUserOperationEventListener;
 import org.wso2.carbon.user.core.common.AbstractUserStoreManager;
+import org.wso2.carbon.user.core.internal.UMListenerServiceComponent;
+import org.wso2.carbon.user.core.listener.UserOperationEventListener;
+import org.wso2.carbon.user.core.model.Condition;
 import org.wso2.carbon.user.core.model.ExpressionAttribute;
 import org.wso2.carbon.user.core.model.ExpressionCondition;
 import org.wso2.carbon.user.core.model.ExpressionOperation;
@@ -36,6 +42,7 @@ import org.wso2.carbon.user.core.util.JDBCRealmUtil;
 
 import java.io.File;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -54,6 +61,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertTrue;
 
@@ -106,6 +114,9 @@ public class ConditionalUsernameListingTest {
         primaryRealmConfiguration.setUserStoreProperties(new HashMap<>(Collections.singletonMap(
                 UserCoreConstants.RealmConfig.PROPERTY_DOMAIN_NAME, UserCoreConstants.PRIMARY_DEFAULT_DOMAIN_NAME)));
         setField("realmConfig", userStoreManager, primaryRealmConfiguration);
+        ClaimManager claimManager = mock(ClaimManager.class);
+        when(claimManager.getAllClaimMappings()).thenReturn(new ClaimMapping[0]);
+        setField("claimManager", userStoreManager, claimManager);
     }
 
     @AfterClass
@@ -147,6 +158,23 @@ public class ConditionalUsernameListingTest {
                 Collections.singletonList(DOMAIN + "/user120"));
     }
 
+    @Test
+    public void testListenerCountsTheUsersWithoutListingThem() throws Exception {
+
+        CountingListener listener = new CountingListener(42);
+        registerListener(listener, "setUserOperationEventListenerService");
+        try {
+            ExpressionCondition condition = new ExpressionCondition(ExpressionOperation.NE.toString(),
+                    "http://wso2.org/claims/identity/accountLocked", "true");
+
+            assertEquals(userStoreManager.getUsersCount(condition, DOMAIN, null, 100, 1, false), 42);
+            assertEquals(listener.listed, 0);
+            assertTrue(listener.countedCondition != condition, "The listener should get a copy of the condition.");
+        } finally {
+            registerListener(listener, "unsetUserOperationEventListenerService");
+        }
+    }
+
     private UniqueIDJDBCUserStoreManager buildJDBCUserStoreManager() throws Exception {
 
         Map<String, String> properties = JDBCRealmUtil.getSQL(new HashMap<>());
@@ -183,6 +211,49 @@ public class ConditionalUsernameListingTest {
 
             return DriverManager.getConnection(DB_URL);
         }
+    }
+
+    /** A listener that counts the users of identity claim filters. */
+    private static class CountingListener extends AbstractUserOperationEventListener {
+
+        private final int usersCount;
+        private Condition countedCondition;
+        private int listed;
+
+        CountingListener(int usersCount) {
+
+            this.usersCount = usersCount;
+        }
+
+        @Override
+        public int getExecutionOrderId() {
+
+            return 4242;
+        }
+
+        @Override
+        public int doPreGetUsersCount(Condition condition, String domain, UserStoreManager userStoreManager,
+                                      int limit, int offset) {
+
+            countedCondition = condition;
+            return usersCount;
+        }
+
+        @Override
+        public boolean doPreGetPaginatedUserList(Condition condition, List<String> userNames, String domain,
+                                                 UserStoreManager userStoreManager, int limit, int offset) {
+
+            listed++;
+            return true;
+        }
+    }
+
+    private static void registerListener(UserOperationEventListener listener, String methodName) throws Exception {
+
+        Method method = UMListenerServiceComponent.class.getDeclaredMethod(methodName,
+                UserOperationEventListener.class);
+        method.setAccessible(true);
+        method.invoke(new UMListenerServiceComponent(), listener);
     }
 
     private void insertUser(String username, int tenantId) throws Exception {
