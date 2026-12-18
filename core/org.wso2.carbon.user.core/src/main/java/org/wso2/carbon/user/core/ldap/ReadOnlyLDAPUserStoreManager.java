@@ -4560,6 +4560,14 @@ public class ReadOnlyLDAPUserStoreManager extends AbstractUserStoreManager {
     }
 
     /**
+     * Returns the suffix of the user DN cache name, which is unique to this user store manager instance by default.
+     */
+    protected String getUserDnCacheNameSuffix() {
+
+        return String.valueOf(this.hashCode());
+    }
+
+    /**
      * Initialize the user cache.
      * Uses Javax cache. Any existing cache with the same name will be removed and re-attach an new one.
      */
@@ -4615,7 +4623,7 @@ public class ReadOnlyLDAPUserStoreManager extends AbstractUserStoreManager {
         }
         try {
             startTenantFlow();
-            userDnCacheName = USER_CACHE_NAME_PREFIX + this.hashCode();
+            userDnCacheName = USER_CACHE_NAME_PREFIX + getUserDnCacheNameSuffix();
             cacheManager = Caching.getCacheManagerFactory().getCacheManager(USER_CACHE_MANAGER);
 
             // Unconditionally remove the cache, so that it can be reconfigured.
@@ -4793,7 +4801,9 @@ public class ReadOnlyLDAPUserStoreManager extends AbstractUserStoreManager {
      */
     @Override
     protected void finalize() throws Throwable {
-        if (cacheManager != null && userDnCacheName != null) {
+        if (cacheManager != null && userDnCacheName != null
+                && userDnCacheName.equals(USER_CACHE_NAME_PREFIX + this.hashCode())) {
+            // A cache that is not named per instance can be in use by the instance that replaced this one.
             // Remove the userDN cache, as we created a DN cache per an instance of this class.
             // Any change in LDAP User Store config, too should invalidate the cache and remove it from memory.
             try {
