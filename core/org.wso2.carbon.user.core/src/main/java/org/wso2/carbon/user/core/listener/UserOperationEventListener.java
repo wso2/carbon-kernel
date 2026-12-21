@@ -884,4 +884,21 @@ public interface UserOperationEventListener {
         return true;
     }
 
+    /**
+     * Pre listener for counting the users that match the filters, without listing them.
+     *
+     * @param condition        Conditions with filters.
+     * @param domain           User store domain name.
+     * @param userStoreManager User store manager.
+     * @param limit            Maximum number of users to count.
+     * @param offset           Pagination parameter that indexes the first user to count.
+     * @return The number of users, or -1 if the listener does not count them.
+     * @throws UserStoreException UserStoreException
+     */
+    default int doPreGetUsersCount(Condition condition, String domain, UserStoreManager userStoreManager, int limit,
+                                   int offset) throws UserStoreException {
+
+        return -1;
+    }
+
 }

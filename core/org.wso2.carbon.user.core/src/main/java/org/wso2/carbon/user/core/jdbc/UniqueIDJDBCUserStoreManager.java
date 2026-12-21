@@ -3857,10 +3857,27 @@ public class UniqueIDJDBCUserStoreManager extends JDBCUserStoreManager {
             throws UserStoreException {
 
         UniqueIDPaginatedUsernameSearchResult result = new UniqueIDPaginatedUsernameSearchResult();
-        List<String> usernames;
-
         if (limit == 0) {
             return result;
+        }
+        result.setUsers(getUsernames(condition, profileName, limit, offset, sortBy, sortOrder, true));
+        return result;
+    }
+
+    @Override
+    protected List<String> doGetUsernameList(Condition condition, String profileName, int limit, int offset)
+            throws UserStoreException {
+
+        return getUsernames(condition, profileName, limit, offset, null, null, false);
+    }
+
+    private List<String> getUsernames(Condition condition, String profileName, int limit, int offset, String sortBy,
+                                      String sortOrder, boolean addToCache) throws UserStoreException {
+
+        List<String> usernames = new ArrayList<>();
+
+        if (limit == 0) {
+            return usernames;
         }
 
         FilterConfigs filterConfigs = initializeFilterConfigs(condition);
@@ -3878,8 +3895,7 @@ public class UniqueIDJDBCUserStoreManager extends JDBCUserStoreManager {
                             offsetLimit.getLimit(), offsetLimit.getOffset(), sortBy, sortOrder, profileName, type,
                             filterConfigs.getTotalMultiGroupFilters(), filterConfigs.getTotalMultiClaimFilters());
 
-            usernames = executeQueryAndGetUsernames(dbConnection, sqlBuilder, filterConfigs, type);
-            result.setUsers(usernames);
+            usernames = executeQueryAndGetUsernames(dbConnection, sqlBuilder, filterConfigs, type, addToCache);
 
         } catch (Exception e) {
             String message = "Error occurred while fetching user list for multi-attribute searching";
@@ -3889,7 +3905,7 @@ public class UniqueIDJDBCUserStoreManager extends JDBCUserStoreManager {
             throw new UserStoreException(message, e);
         }
 
-        return result;
+        return usernames;
     }
 
     private List<User> executeQueryAndGetUsers(Connection dbConnection, SqlBuilder sqlBuilder,
@@ -3917,21 +3933,22 @@ public class UniqueIDJDBCUserStoreManager extends JDBCUserStoreManager {
     }
 
     private List<String> executeQueryAndGetUsernames(Connection dbConnection, SqlBuilder sqlBuilder,
-                                                     FilterConfigs filterConfigs, String type)
+                                                     FilterConfigs filterConfigs, String type, boolean addToCache)
             throws SQLException {
 
         List<String> usernames = new ArrayList<>();
         boolean useNString = isStoreUserAttributeAsUnicode() && MSSQL.equalsIgnoreCase(type);
 
         if (needsMultiFilterHandling(type, filterConfigs)) {
-            usernames = handleMultipleGroupAndClaimFiltersForUsernames(useNString, dbConnection, sqlBuilder);
+            usernames = handleMultipleGroupAndClaimFiltersForUsernames(useNString, dbConnection, sqlBuilder,
+                    addToCache);
         } else {
             try (PreparedStatement prepStmt = dbConnection.prepareStatement(sqlBuilder.getQuery())) {
                 int occurrence = StringUtils.countMatches(sqlBuilder.getQuery(), "?");
                 populatePrepareStatement(useNString, sqlBuilder, prepStmt, 0, occurrence);
                 try (ResultSet rs = prepStmt.executeQuery()) {
                     while (rs.next()) {
-                        processUsernameResultSet(rs, usernames);
+                        processUsernameResultSet(rs, usernames, addToCache);
                     }
                 }
             }
@@ -4017,7 +4034,7 @@ public class UniqueIDJDBCUserStoreManager extends JDBCUserStoreManager {
     }
 
     private List<String> handleMultipleGroupAndClaimFiltersForUsernames(boolean useNString, Connection dbConnection,
-                                                                        SqlBuilder sqlBuilder)
+                                                                        SqlBuilder sqlBuilder, boolean addToCache)
             throws SQLException {
 
         List<String> finalUsernames = new ArrayList<>();
@@ -4034,7 +4051,7 @@ public class UniqueIDJDBCUserStoreManager extends JDBCUserStoreManager {
                 populatePrepareStatement(useNString, sqlBuilder, prepStmt, startIndex, endIndex);
                 try (ResultSet rs = prepStmt.executeQuery()) {
                     while (rs.next()) {
-                        processUsernameResultSet(rs, tempList);
+                        processUsernameResultSet(rs, tempList, addToCache);
                     }
                 }
             }
@@ -4065,11 +4082,12 @@ public class UniqueIDJDBCUserStoreManager extends JDBCUserStoreManager {
         userList.add(user);
     }
 
-    private void processUsernameResultSet(ResultSet rs, List<String> usernameList) throws SQLException {
+    private void processUsernameResultSet(ResultSet rs, List<String> usernameList, boolean addToCache)
+            throws SQLException {
 
-        String userID = rs.getString(1);
+        String userID = addToCache ? rs.getString(1) : null;
         String userName = rs.getString(2);
-        if (StringUtils.isNotBlank(userID) && StringUtils.isNotBlank(userName)) {
+        if (addToCache && StringUtils.isNotBlank(userID) && StringUtils.isNotBlank(userName)) {
             addToUserIDCacheOnRead(userID, userName, getMyDomainName());
             addToUserNameCacheOnRead(userID, userName, getMyDomainName());
         }
